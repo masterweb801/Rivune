@@ -74,6 +74,7 @@ public final class PlaybackService extends MediaSessionService {
     private long analyticsLastElapsed = -1L;
     private boolean analyticsRequestInFlight;
     private boolean analyticsSubmitted;
+    private long analyticsRetryAtElapsed;
     private boolean destroying;
     private boolean checkpointExplicitlyCleared;
     private volatile boolean webAnalyticsActive;
@@ -297,6 +298,11 @@ public final class PlaybackService extends MediaSessionService {
             analyticsPlayId = state.optString("analytics_play_id", null);
             analyticsAccumulatedMs = Math.max(0L, state.optLong("analytics_accumulated_ms", 0L));
             analyticsSubmitted = state.optBoolean("analytics_submitted", false);
+            if (analyticsPlayId == null || analyticsPlayId.isEmpty()) {
+                analyticsPlayId = UUID.randomUUID().toString();
+                analyticsAccumulatedMs = 0L;
+                analyticsSubmitted = false;
+            }
             player.setMediaItems(items, currentIndex,
                     Math.max(0L, state.optLong("position_ms", 0L)));
             player.setVolume((float) Math.max(0d, Math.min(1d,
@@ -487,13 +493,14 @@ public final class PlaybackService extends MediaSessionService {
                 && positionDelta <= elapsedDelta + 500L) {
             analyticsAccumulatedMs += positionDelta;
         }
-        if (analyticsAccumulatedMs >= ANALYTICS_QUALIFY_MS) {
+        if (analyticsAccumulatedMs >= ANALYTICS_QUALIFY_MS
+                && elapsed >= analyticsRetryAtElapsed) {
             submitPlayEvent(id, (int) (analyticsAccumulatedMs / 1000L), analyticsPlayId);
         }
     }
 
     private void submitPlayEvent(String trackId, int seconds, String playId) {
-        if (analyticsRequestInFlight || analyticsSubmitted) return;
+        if (analyticsRequestInFlight || analyticsSubmitted || playId == null || playId.isEmpty()) return;
         analyticsRequestInFlight = true;
         final String cookie = webCookie;
         analyticsNetwork.execute(() -> {
@@ -534,7 +541,12 @@ public final class PlaybackService extends MediaSessionService {
                 if (submitted && trackId.equals(analyticsTrackId)
                         && playId.equals(analyticsPlayId)) {
                     analyticsSubmitted = true;
+                    analyticsRetryAtElapsed = 0L;
+                    saveCheckpoint();
                     Log.i(TAG, "Qualified native play recorded for track " + trackId);
+                } else if (!submitted && trackId.equals(analyticsTrackId)
+                        && playId.equals(analyticsPlayId)) {
+                    analyticsRetryAtElapsed = SystemClock.elapsedRealtime() + 30000L;
                 }
             });
         });
