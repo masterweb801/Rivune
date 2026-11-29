@@ -269,7 +269,18 @@ public final class PlaybackService extends MediaSessionService {
                 if (item != null) items.add(item);
             }
             if (items.isEmpty()) return;
+            String restoredTrackId = state.optString("track_id", "");
+            for (int i = 0; i < items.size(); i++) {
+                if (restoredTrackId.equals(items.get(i).mediaId)) {
+                    currentIndex = i;
+                    break;
+                }
+            }
             currentIndex = Math.max(0, Math.min(items.size() - 1, currentIndex));
+            analyticsTrackId = restoredTrackId.isEmpty() ? null : restoredTrackId;
+            analyticsPlayId = state.optString("analytics_play_id", null);
+            analyticsAccumulatedMs = Math.max(0L, state.optLong("analytics_accumulated_ms", 0L));
+            analyticsSubmitted = state.optBoolean("analytics_submitted", false);
             player.setMediaItems(items, currentIndex,
                     Math.max(0L, state.optLong("position_ms", 0L)));
             player.setVolume((float) Math.max(0d, Math.min(1d,
@@ -318,7 +329,10 @@ public final class PlaybackService extends MediaSessionService {
             state.put("current_index", Math.max(0, currentIndex - start));
             state.put("track_id", current.mediaId);
             state.put("position_ms", Math.max(0L, player.getCurrentPosition()));
-            state.put("was_playing", player.getPlayWhenReady() && player.isPlaying());
+            state.put("was_playing", player.getPlayWhenReady());
+            state.put("analytics_play_id", analyticsPlayId == null ? JSONObject.NULL : analyticsPlayId);
+            state.put("analytics_accumulated_ms", analyticsAccumulatedMs);
+            state.put("analytics_submitted", analyticsSubmitted);
             state.put("volume", player.getVolume());
             state.put("saved_at", System.currentTimeMillis());
             if (shuffleEngine != null) state.put("shuffle", shuffleEngine.exportState());
