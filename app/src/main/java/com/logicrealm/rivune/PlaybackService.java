@@ -450,6 +450,7 @@ public final class PlaybackService extends MediaSessionService {
         analyticsTrackId = null;
         analyticsPlayId = null;
         analyticsAccumulatedMs = 0L;
+        analyticsRetryAtElapsed = 0L;
         resetAnalyticsBaseline();
         analyticsSubmitted = false;
     }
