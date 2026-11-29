@@ -118,6 +118,9 @@ final class NativePlaybackBridge {
     NativePlaybackBridge(Activity activity, WebView webView) {
         this.activity = activity;
         this.webView = webView;
+        // Connect immediately so a saved native session can be restored even
+        // when the WebView is offline or has not finished loading yet.
+        connectToPlaybackService();
     }
 
     @JavascriptInterface
@@ -430,7 +433,7 @@ final class NativePlaybackBridge {
                 : findMediaItem(items, currentId);
         if (index < 0 || index >= items.size()) {
             index = Math.max(0, Math.min(items.size() - 1,
-                    payload.optInt("currentIndex", 0)));
+                    builtQueue.currentIndex));
         }
 
         controller.setMediaItems(items, index, position);
@@ -626,6 +629,11 @@ final class NativePlaybackBridge {
                 if (track != null) trackMetadata.put(track);
             }
             state.put("tracks", trackMetadata);
+            JSONObject currentTrack = trackId == null ? null : library.get(trackId);
+            if (currentTrack == null && trackId != null) {
+                currentTrack = PlaybackService.getNativeTrackMetadata(trackId);
+            }
+            state.put("currentTrack", currentTrack == null ? JSONObject.NULL : currentTrack);
             state.put("currentIndex", controller.getCurrentMediaItemIndex());
             state.put("isPlaying", controller.isPlaying());
             state.put("positionMs", Math.max(0L, controller.getCurrentPosition()));
