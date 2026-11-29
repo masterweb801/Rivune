@@ -654,6 +654,7 @@ public class MainActivity extends Activity {
             playbackBridge.release();
             playbackBridge = null;
         }
+        PlaybackService.clearCheckpoint(this);
         stopService(new android.content.Intent(this, PlaybackService.class));
     }
 
@@ -674,9 +675,10 @@ public class MainActivity extends Activity {
         // Do not stop audio merely because the Activity is temporarily recreated.
         // isFinishing() identifies a real Activity exit; task-swipe cleanup is
         // independently handled by PlaybackService.onTaskRemoved().
-        if (isFinishing()) {
-            stopPlaybackService();
-        } else if (playbackBridge != null) {
+        // Activity destruction (including task dismissal) must not erase the
+        // service-owned playback checkpoint. Explicit Back/Exit already calls
+        // stopPlaybackService(), which deliberately clears it.
+        if (playbackBridge != null) {
             playbackBridge.release();
             playbackBridge = null;
         }
