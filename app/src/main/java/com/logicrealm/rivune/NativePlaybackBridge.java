@@ -354,7 +354,8 @@ final class NativePlaybackBridge {
             if (track == null) continue;
             String id = trackId(track);
             if (id == null) continue;
-            if (!needed.isEmpty() ? needed.contains(id) : i >= fallbackStart) {
+            boolean keepPage = tracks.length() <= METADATA_CACHE_LIMIT;
+            if (keepPage || (!needed.isEmpty() ? needed.contains(id) : i >= fallbackStart)) {
                 rememberLibraryTrack(id, track);
             }
         }
@@ -463,7 +464,9 @@ final class NativePlaybackBridge {
         for (int i = start; i < end; i++) {
             String id = queueIds.optString(i, "");
             JSONObject track = library.get(id);
+            if (track == null) track = PlaybackService.getNativeTrackMetadata(id);
             if (track == null) continue;
+            rememberLibraryTrack(id, track);
             MediaItem item = buildMediaItem(track);
             if (item != null) {
                 if (i == current) mappedCurrent = items.size();
