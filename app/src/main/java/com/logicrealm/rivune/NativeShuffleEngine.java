@@ -23,7 +23,6 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -54,6 +53,7 @@ final class NativeShuffleEngine implements Player.Listener {
     private boolean enabled;
     private boolean wrapped;
     private boolean cycleComplete;
+    private boolean singleTrackCatalogue;
     private boolean requestInFlight;
     private boolean released;
     private String startId;
@@ -108,6 +108,7 @@ final class NativeShuffleEngine implements Player.Listener {
         cursor = nextCursor;
         wrapped = session.optBoolean("wrapped", false);
         cycleComplete = false;
+        singleTrackCatalogue = false;
         retryAttempt = 0;
         sessionGeneration++;
         requestInFlight = false;
@@ -181,7 +182,7 @@ final class NativeShuffleEngine implements Player.Listener {
     }
 
     private void maybePrefetch() {
-        if (!enabled || released || requestInFlight) return;
+        if (!enabled || released || requestInFlight || singleTrackCatalogue) return;
         drainPendingTracks();
         if (pendingTracks.isEmpty() && upcomingCount() <= PREFETCH_REMAINING) {
             requestNextPage(false);
@@ -189,7 +190,7 @@ final class NativeShuffleEngine implements Player.Listener {
     }
 
     private void requestNextPage(boolean retry) {
-        if (!enabled || released || requestInFlight) return;
+        if (!enabled || released || requestInFlight || singleTrackCatalogue) return;
         if (cycleComplete) {
             requestRandomCycle();
             return;
@@ -230,8 +231,12 @@ final class NativeShuffleEngine implements Player.Listener {
                     appendTracks(batch);
                     maybePrefetch();
                 } else if (cycleComplete) {
-                    if (body.optInt("total", -1) == 0) {
+                    int total = body.optInt("total", -1);
+                    if (total == 0) {
                         Log.i(TAG, "Shuffle catalogue is empty");
+                    } else if (total == 1) {
+                        singleTrackCatalogue = true;
+                        Log.i(TAG, "Only one track is available; stopping shuffle prefetch");
                     } else {
                         requestRandomCycle();
                     }
@@ -267,6 +272,7 @@ final class NativeShuffleEngine implements Player.Listener {
                     return;
                 }
                 String id = trackId(first);
+                singleTrackCatalogue = result.body.optInt("total", -1) == 1;
                 rememberMetadata(first);
                 startId = validApiId(result.body.optString("start_id", id));
                 cursor = validApiId(result.body.optString("cursor", id));
@@ -285,11 +291,22 @@ final class NativeShuffleEngine implements Player.Listener {
         Set<String> batchIds = new HashSet<>();
         for (JSONObject track : tracks) {
             String id = trackId(track);
-            if (id == null || !batchIds.add(id) || recentSet.contains(id)) continue;
+            if (id == null || !batchIds.add(id) || recentSet.contains(id)
+                    || isQueuedOrPending(id)) continue;
             rememberMetadata(track);
             pendingTracks.addLast(track);
         }
         drainPendingTracks();
+    }
+
+    private boolean isQueuedOrPending(String id) {
+        for (int i = 0; i < player.getMediaItemCount(); i++) {
+            if (id.equals(player.getMediaItemAt(i).mediaId)) return true;
+        }
+        for (JSONObject pending : pendingTracks) {
+            if (id.equals(trackId(pending))) return true;
+        }
+        return false;
     }
 
     /** Keep at most 24 upcoming Media3 items; overflow remains as JSON metadata. */
