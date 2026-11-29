@@ -9,6 +9,8 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.Player;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
 
 import org.json.JSONArray;
@@ -152,6 +154,33 @@ final class NativeShuffleEngine implements Player.Listener {
     @Override
     public void onEvents(Player ignored, Player.Events events) {
         if (enabled && !released) maybePrefetch();
+    }
+
+    @Override
+    public void onPlayerError(PlaybackException error) {
+        if (!enabled || released || !isMissingTrackResponse(error)) return;
+        Log.w(TAG, "Skipping a track that the server reports as deleted or unavailable");
+        if (player.hasNextMediaItem()) {
+            player.seekToNextMediaItem();
+            player.prepare();
+            player.play();
+        } else {
+            // The next metadata batch may arrive after this error. Keep the
+            // service-owned queue alive and let drainPendingTracks resume it.
+            maybePrefetch();
+        }
+    }
+
+    private boolean isMissingTrackResponse(Throwable error) {
+        Throwable current = error;
+        while (current != null) {
+            if (current instanceof HttpDataSource.InvalidResponseCodeException) {
+                int code = ((HttpDataSource.InvalidResponseCodeException) current).responseCode;
+                return code == 404 || code == 410;
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 
     private void rememberMetadata(JSONObject track) {
@@ -324,7 +353,8 @@ final class NativeShuffleEngine implements Player.Listener {
             }
         }
         if (items.isEmpty()) return;
-        boolean resumeAfterEnd = player.getPlaybackState() == Player.STATE_ENDED
+        boolean resumeAfterEnd = (player.getPlaybackState() == Player.STATE_ENDED
+                || player.getPlaybackState() == Player.STATE_IDLE)
                 && player.getPlayWhenReady();
         player.addMediaItems(items);
         if (resumeAfterEnd) {
