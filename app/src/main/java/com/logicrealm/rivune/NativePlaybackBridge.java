@@ -36,6 +36,9 @@ final class NativePlaybackBridge {
     private static final String CONTRACT = "rivune.playback";
     private static final int CONTRACT_VERSION = 1;
     private static final String TRUSTED_HOST = "rivune.page.gd";
+    private static final int METADATA_CACHE_LIMIT = 120;
+    private static final int QUEUE_BEHIND_LIMIT = 5;
+    private static final int QUEUE_AHEAD_LIMIT = 24;
 
     private final Activity activity;
     private final WebView webView;
@@ -49,6 +52,7 @@ final class NativePlaybackBridge {
     private boolean pageReady;
     private boolean nativeModeEnabled;
     private boolean released;
+    private boolean ignoreNextQueueSnapshot;
     private String lastSeekDiagnosticTrackId;
 
     private final Player.Listener playerListener = new Player.Listener() {
@@ -237,6 +241,10 @@ final class NativePlaybackBridge {
                                     : ids.optString(Math.min(selectedIndex, ids.length() - 1), "");
                             PlaybackService.configureNativeShuffle(library.get(selectedId), initialShuffle);
                         }
+                    } else {
+                        // A re-created WebView must not replace the service's
+                        // restored queue with its stale pre-reconnect snapshot.
+                        ignoreNextQueueSnapshot = true;
                     }
                     publishState();
                     break;
@@ -245,6 +253,11 @@ final class NativePlaybackBridge {
                     break;
                 case "queueChanged":
                     readLibrary(payload);
+                    if (ignoreNextQueueSnapshot) {
+                        ignoreNextQueueSnapshot = false;
+                        publishState();
+                        break;
+                    }
                     JSONObject queueShuffle = payload.optJSONObject("shuffleSession");
                     if (PlaybackService.isNativeShuffleActive()) {
                         // Page snapshots and reconnects cannot replace the service-owned queue.
@@ -265,6 +278,7 @@ final class NativePlaybackBridge {
                     publishState();
                     break;
                 case "playTrack":
+                    ignoreNextQueueSnapshot = false;
                     playTrack(payload);
                     break;
                 case "play":
@@ -274,9 +288,11 @@ final class NativePlaybackBridge {
                     controller.pause();
                     break;
                 case "next":
+                    ignoreNextQueueSnapshot = false;
                     controller.seekToNextMediaItem();
                     break;
                 case "previous":
+                    ignoreNextQueueSnapshot = false;
                     controller.seekToPreviousMediaItem();
                     break;
                 case "seek":
@@ -288,6 +304,7 @@ final class NativePlaybackBridge {
                     publishState();
                     break;
                 case "shuffleChanged":
+                    ignoreNextQueueSnapshot = false;
                     if (!payload.optBoolean("enabled", false)) {
                         PlaybackService.disableNativeShuffle();
                     }
@@ -308,12 +325,48 @@ final class NativePlaybackBridge {
     private void readLibrary(JSONObject payload) throws JSONException {
         JSONArray tracks = payload.optJSONArray("tracks");
         if (tracks == null) return;
+
+        // Keep only metadata close to the current queue cursor. The server may
+        // still send its legacy full catalogue snapshot, but Android does not
+        // retain the entire library in memory.
+        JSONArray queueIds = payload.optJSONArray("queueTrackIds");
+        int currentIndex = Math.max(0, payload.optInt("currentIndex", 0));
+        java.util.HashSet<String> needed = new java.util.HashSet<>();
+        if (queueIds != null && queueIds.length() > 0) {
+            int start = Math.max(0, currentIndex - QUEUE_BEHIND_LIMIT);
+            int end = Math.min(queueIds.length(), currentIndex + QUEUE_AHEAD_LIMIT + 1);
+            for (int i = start; i < end; i++) {
+                String id = queueIds.optString(i, "");
+                if (!id.isEmpty()) needed.add(id);
+            }
+        }
+        int fallbackStart = Math.max(0, tracks.length() - METADATA_CACHE_LIMIT);
         for (int i = 0; i < tracks.length(); i++) {
             JSONObject track = tracks.optJSONObject(i);
             if (track == null) continue;
             String id = trackId(track);
-            if (id != null) library.put(id, track);
+            if (id == null) continue;
+            if (!needed.isEmpty() ? needed.contains(id) : i >= fallbackStart) {
+                rememberLibraryTrack(id, track);
+            }
         }
+        JSONObject selected = payload.optJSONObject("track");
+        if (selected != null) {
+            String id = trackId(selected);
+            if (id != null) rememberLibraryTrack(id, selected);
+        }
+    }
+
+    private void rememberLibraryTrack(String id, JSONObject track) {
+        try {
+            JSONObject copy = new JSONObject(track.toString());
+            library.put(id, copy);
+            PlaybackService.rememberTrackMetadata(copy);
+            while (library.size() > METADATA_CACHE_LIMIT) {
+                String oldest = library.keySet().iterator().next();
+                library.remove(oldest);
+            }
+        } catch (Exception ignored) { }
     }
 
     private void playTrack(JSONObject payload) throws JSONException {
@@ -322,16 +375,17 @@ final class NativePlaybackBridge {
 
         String selectedId = trackId(selectedTrack);
         if (selectedId == null) return;
-        library.put(selectedId, selectedTrack);
+        rememberLibraryTrack(selectedId, selectedTrack);
 
         JSONArray queueIds = payload.optJSONArray("queueTrackIds");
-        List<MediaItem> items = buildQueue(queueIds);
+        QueueBuildResult builtQueue = buildQueue(queueIds, payload.optInt("currentIndex", 0));
+        List<MediaItem> items = builtQueue.items;
         MediaItem selectedItem = buildMediaItem(selectedTrack);
         if (selectedItem == null) {
             publishError("Android could not create a playable audio URL for this track");
             return;
         }
-        int index = payload.optInt("currentIndex", 0);
+        int index = builtQueue.currentIndex;
 
         if (items.isEmpty()) {
             items.add(selectedItem);
@@ -368,10 +422,11 @@ final class NativePlaybackBridge {
         String currentId = controller.getCurrentMediaItem() == null
                 ? null : controller.getCurrentMediaItem().mediaId;
         long position = controller.getCurrentPosition();
-        List<MediaItem> items = buildQueue(queueIds);
+        QueueBuildResult builtQueue = buildQueue(queueIds, payload.optInt("currentIndex", 0));
+        List<MediaItem> items = builtQueue.items;
         if (items.isEmpty()) return;
 
-        int index = currentId == null ? payload.optInt("currentIndex", 0)
+        int index = currentId == null ? builtQueue.currentIndex
                 : findMediaItem(items, currentId);
         if (index < 0 || index >= items.size()) {
             index = Math.max(0, Math.min(items.size() - 1,
@@ -389,18 +444,34 @@ final class NativePlaybackBridge {
         if (resume) controller.play();
     }
 
-    private List<MediaItem> buildQueue(JSONArray queueIds) {
+    private QueueBuildResult buildQueue(JSONArray queueIds, int requestedIndex) {
         List<MediaItem> items = new ArrayList<>();
-        if (queueIds == null) return items;
+        if (queueIds == null || queueIds.length() == 0) return new QueueBuildResult(items, 0);
 
-        for (int i = 0; i < queueIds.length(); i++) {
+        int current = Math.max(0, Math.min(queueIds.length() - 1, requestedIndex));
+        int start = Math.max(0, current - QUEUE_BEHIND_LIMIT);
+        int end = Math.min(queueIds.length(), current + QUEUE_AHEAD_LIMIT + 1);
+        int mappedCurrent = 0;
+        for (int i = start; i < end; i++) {
             String id = queueIds.optString(i, "");
             JSONObject track = library.get(id);
             if (track == null) continue;
             MediaItem item = buildMediaItem(track);
-            if (item != null) items.add(item);
+            if (item != null) {
+                if (i == current) mappedCurrent = items.size();
+                items.add(item);
+            }
         }
-        return items;
+        return new QueueBuildResult(items, mappedCurrent);
+    }
+
+    private static final class QueueBuildResult {
+        final List<MediaItem> items;
+        final int currentIndex;
+        QueueBuildResult(List<MediaItem> items, int currentIndex) {
+            this.items = items;
+            this.currentIndex = currentIndex;
+        }
     }
 
     private MediaItem buildMediaItem(JSONObject track) {
