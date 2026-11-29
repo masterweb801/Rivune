@@ -109,7 +109,7 @@ public final class PlaybackService extends MediaSessionService {
         }
         @Override public void onIsPlayingChanged(boolean isPlaying) {
             if (destroying) return;
-            if (!isPlaying) resetAnalyticsSample();
+            if (!isPlaying) resetAnalyticsBaseline();
             scheduleCheckpoint();
             scheduleAnalytics();
             saveCheckpoint();
@@ -435,12 +435,16 @@ public final class PlaybackService extends MediaSessionService {
         }
     }
 
+    private void resetAnalyticsBaseline() {
+        analyticsLastPosition = -1L;
+        analyticsLastElapsed = -1L;
+    }
+
     private void resetAnalyticsSample() {
         analyticsTrackId = null;
         analyticsPlayId = null;
         analyticsAccumulatedMs = 0L;
-        analyticsLastPosition = -1L;
-        analyticsLastElapsed = -1L;
+        resetAnalyticsBaseline();
         analyticsSubmitted = false;
     }
 
@@ -449,7 +453,7 @@ public final class PlaybackService extends MediaSessionService {
         // and event submission. Native reporting takes over only when detached.
         if (webAnalyticsActive) return;
         if (player == null || !player.isPlaying() || player.getCurrentMediaItem() == null) {
-            resetAnalyticsSample();
+            resetAnalyticsBaseline();
             return;
         }
         String id = player.getCurrentMediaItem().mediaId;
