@@ -23,6 +23,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -48,6 +49,7 @@ final class NativeShuffleEngine implements Player.Listener {
     private final LinkedHashMap<String, JSONObject> metadata = new LinkedHashMap<>();
     private final ArrayDeque<String> recentIds = new ArrayDeque<>();
     private final Set<String> recentSet = new HashSet<>();
+    private final ArrayDeque<JSONObject> pendingTracks = new ArrayDeque<>();
 
     private boolean enabled;
     private boolean wrapped;
@@ -101,6 +103,7 @@ final class NativeShuffleEngine implements Player.Listener {
         }
 
         enabled = true;
+        pendingTracks.clear();
         startId = nextStart;
         cursor = nextCursor;
         wrapped = session.optBoolean("wrapped", false);
@@ -117,6 +120,7 @@ final class NativeShuffleEngine implements Player.Listener {
         enabled = false;
         sessionGeneration++;
         main.removeCallbacks(retryRunnable);
+        pendingTracks.clear();
         Log.i(TAG, "Native cursor shuffle disabled");
     }
 
@@ -130,6 +134,7 @@ final class NativeShuffleEngine implements Player.Listener {
         metadata.clear();
         recentIds.clear();
         recentSet.clear();
+        pendingTracks.clear();
     }
 
     @Override
@@ -137,6 +142,7 @@ final class NativeShuffleEngine implements Player.Listener {
         if (!enabled || released) return;
         if (item != null) rememberPlayed(item.mediaId);
         pruneHistory();
+        drainPendingTracks();
         maybePrefetch();
     }
 
@@ -174,7 +180,10 @@ final class NativeShuffleEngine implements Player.Listener {
 
     private void maybePrefetch() {
         if (!enabled || released || requestInFlight) return;
-        if (upcomingCount() <= PREFETCH_REMAINING) requestNextPage(false);
+        drainPendingTracks();
+        if (pendingTracks.isEmpty() && upcomingCount() <= PREFETCH_REMAINING) {
+            requestNextPage(false);
+        }
     }
 
     private void requestNextPage(boolean retry) {
@@ -234,8 +243,10 @@ final class NativeShuffleEngine implements Player.Listener {
     private void requestRandomCycle() {
         if (!enabled || released || requestInFlight) return;
         final int generation = sessionGeneration;
-        String avoid = player.getCurrentMediaItem() == null ? ""
-                : player.getCurrentMediaItem().mediaId;
+        int queueCount = player.getMediaItemCount();
+        String avoid = queueCount > 0
+                ? player.getMediaItemAt(queueCount - 1).mediaId
+                : (player.getCurrentMediaItem() == null ? "" : player.getCurrentMediaItem().mediaId);
         final String address = API + "?mode=random"
                 + (validApiId(avoid) == null ? "" : "&avoid=" + avoid);
         requestInFlight = true;
@@ -269,14 +280,29 @@ final class NativeShuffleEngine implements Player.Listener {
     }
 
     private void appendTracks(List<JSONObject> tracks) {
-        List<MediaItem> items = new ArrayList<>();
         Set<String> batchIds = new HashSet<>();
         for (JSONObject track : tracks) {
             String id = trackId(track);
             if (id == null || !batchIds.add(id) || recentSet.contains(id)) continue;
             rememberMetadata(track);
+            pendingTracks.addLast(track);
+        }
+        drainPendingTracks();
+    }
+
+    /** Keep at most 24 upcoming Media3 items; overflow remains as JSON metadata. */
+    private void drainPendingTracks() {
+        if (!enabled || released || pendingTracks.isEmpty()) return;
+        int capacity = Math.max(0, 24 - upcomingCount());
+        if (capacity == 0) return;
+        List<MediaItem> items = new ArrayList<>();
+        while (capacity > 0 && !pendingTracks.isEmpty()) {
+            JSONObject track = pendingTracks.removeFirst();
             MediaItem item = buildMediaItem(track);
-            if (item != null) items.add(item);
+            if (item != null) {
+                items.add(item);
+                capacity--;
+            }
         }
         if (items.isEmpty()) return;
         boolean resumeAfterEnd = player.getPlaybackState() == Player.STATE_ENDED
@@ -287,7 +313,7 @@ final class NativeShuffleEngine implements Player.Listener {
             player.prepare();
             player.play();
         }
-        Log.i(TAG, "Appended " + items.size() + " shuffle tracks");
+        Log.i(TAG, "Appended " + items.size() + " shuffle tracks; pending=" + pendingTracks.size());
     }
 
     private MediaItem buildMediaItem(JSONObject track) {

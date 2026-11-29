@@ -19,7 +19,7 @@ This implementation moves cursor-based shuffle ownership into the Android Media3
 - Existing queued audio is not cleared on network errors.
 - Only JSON metadata is prefetched; audio remains streamed by Media3.
 - Stream and artwork URLs must resolve to HTTPS on `rivune.page.gd`.
-- Recent history is limited to five IDs; metadata cache is capped at 120 entries.
+- Recent history is limited to five IDs; metadata cache is capped at 120 entries. The Media3 queue is capped at 24 upcoming items; overflow from a fetched batch is held as JSON metadata until queue capacity opens.
 - Media3's built-in shuffle mode remains disabled.
 - WebView `queueChanged` snapshots cannot overwrite an active native shuffle queue.
 - Cursor/session state is in memory for the service lifetime. Process-death restoration is not added in this iteration.
