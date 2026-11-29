@@ -229,6 +229,14 @@ final class NativePlaybackBridge {
                     readLibrary(payload);
                     if (controller.getMediaItemCount() == 0) {
                         replaceQueueFromSnapshot(payload, false);
+                        JSONObject initialShuffle = payload.optJSONObject("shuffleSession");
+                        if (initialShuffle != null && initialShuffle.optBoolean("enabled", false)) {
+                            JSONArray ids = payload.optJSONArray("queueTrackIds");
+                            int selectedIndex = Math.max(0, payload.optInt("currentIndex", 0));
+                            String selectedId = ids == null || ids.length() == 0 ? null
+                                    : ids.optString(Math.min(selectedIndex, ids.length() - 1), "");
+                            PlaybackService.configureNativeShuffle(library.get(selectedId), initialShuffle);
+                        }
                     }
                     publishState();
                     break;
@@ -245,6 +253,9 @@ final class NativePlaybackBridge {
                             replaceQueueFromSnapshot(payload, controller.isPlaying());
                         }
                     } else if (queueShuffle != null && queueShuffle.optBoolean("enabled", false)) {
+                        if (controller.getMediaItemCount() == 0) {
+                            replaceQueueFromSnapshot(payload, false);
+                        }
                         JSONObject current = controller.getCurrentMediaItem() == null ? null
                                 : library.get(controller.getCurrentMediaItem().mediaId);
                         PlaybackService.configureNativeShuffle(current, queueShuffle);
@@ -368,8 +379,8 @@ final class NativePlaybackBridge {
         }
 
         controller.setMediaItems(items, index, position);
-        controller.setShuffleModeEnabled(payload.optBoolean(
-                "shuffleEnabled", controller.getShuffleModeEnabled()));
+        // Cursor-based shuffle is service-owned; never apply Media3 random order.
+        controller.setShuffleModeEnabled(false);
         if (payload.has("volume")) {
             controller.setVolume(Math.max(0f, Math.min(1f,
                     (float) payload.optDouble("volume", controller.getVolume()))));
@@ -546,8 +557,11 @@ final class NativePlaybackBridge {
             state.put("isPlaying", controller.isPlaying());
             state.put("positionMs", Math.max(0L, controller.getCurrentPosition()));
             state.put("durationMs", duration);
-            state.put("shuffleEnabled", PlaybackService.isNativeShuffleActive()
-                    || controller.getShuffleModeEnabled());
+            boolean nativeShuffle = PlaybackService.isNativeShuffleActive();
+            state.put("shuffleEnabled", nativeShuffle || controller.getShuffleModeEnabled());
+            state.put("repeatMode", nativeShuffle ? "shuffle"
+                    : (controller.getRepeatMode() == Player.REPEAT_MODE_ONE ? "one"
+                    : (controller.getRepeatMode() == Player.REPEAT_MODE_ALL ? "all" : "off")));
             state.put("volume", controller.getVolume());
 
             webView.post(() -> webView.evaluateJavascript(

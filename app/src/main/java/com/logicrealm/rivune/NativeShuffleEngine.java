@@ -110,6 +110,7 @@ final class NativeShuffleEngine implements Player.Listener {
         cycleComplete = false;
         retryAttempt = 0;
         sessionGeneration++;
+        requestInFlight = false;
         main.removeCallbacks(retryRunnable);
         player.setShuffleModeEnabled(false);
         maybePrefetch();
@@ -119,6 +120,7 @@ final class NativeShuffleEngine implements Player.Listener {
         if (!enabled) return;
         enabled = false;
         sessionGeneration++;
+        requestInFlight = false;
         main.removeCallbacks(retryRunnable);
         pendingTracks.clear();
         Log.i(TAG, "Native cursor shuffle disabled");
