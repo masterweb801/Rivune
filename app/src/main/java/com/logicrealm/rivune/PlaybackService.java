@@ -74,6 +74,8 @@ public final class PlaybackService extends MediaSessionService {
     private long analyticsLastElapsed = -1L;
     private boolean analyticsRequestInFlight;
     private boolean analyticsSubmitted;
+    private boolean destroying;
+    private boolean checkpointExplicitlyCleared;
 
     private final Runnable checkpointRunnable = new Runnable() {
         @Override public void run() {
@@ -93,16 +95,19 @@ public final class PlaybackService extends MediaSessionService {
 
     private final Player.Listener serviceListener = new Player.Listener() {
         @Override public void onEvents(Player ignored, Player.Events events) {
+            if (destroying) return;
             saveCheckpoint();
             scheduleCheckpoint();
             scheduleAnalytics();
         }
         @Override public void onMediaItemTransition(MediaItem item, int reason) {
+            if (destroying) return;
             resetAnalyticsSample();
             saveCheckpoint();
             scheduleAnalytics();
         }
         @Override public void onIsPlayingChanged(boolean isPlaying) {
+            if (destroying) return;
             if (!isPlaying) resetAnalyticsSample();
             scheduleCheckpoint();
             scheduleAnalytics();
@@ -111,6 +116,8 @@ public final class PlaybackService extends MediaSessionService {
     };
 
     static void clearCheckpoint(android.content.Context context) {
+        PlaybackService service = instance;
+        if (service != null) service.checkpointExplicitlyCleared = true;
         context.getSharedPreferences(CHECKPOINT_PREFS, MODE_PRIVATE).edit()
                 .remove(CHECKPOINT_KEY).apply();
     }
@@ -521,6 +528,8 @@ public final class PlaybackService extends MediaSessionService {
         main.removeCallbacks(checkpointRunnable);
         main.removeCallbacks(analyticsRunnable);
         if (player != null) {
+            if (!checkpointExplicitlyCleared) saveCheckpoint();
+            destroying = true;
             player.pause();
             player.stop();
             player.clearMediaItems();
