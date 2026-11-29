@@ -39,7 +39,6 @@ final class NativeShuffleEngine implements Player.Listener {
     private static final String API = "https://rivune.page.gd/api-shuffle.php";
     private static final int BATCH_LIMIT = 24;
     private static final int PREFETCH_REMAINING = 5;
-    private static final int HISTORY_LIMIT = 5;
     private static final int METADATA_LIMIT = 120;
     private static final long RETRY_BASE_MS = 5000L;
     private static final long RETRY_MAX_MS = 60000L;
@@ -48,8 +47,6 @@ final class NativeShuffleEngine implements Player.Listener {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService network = Executors.newSingleThreadExecutor();
     private final LinkedHashMap<String, JSONObject> metadata = new LinkedHashMap<>();
-    private final ArrayDeque<String> recentIds = new ArrayDeque<>();
-    private final Set<String> recentSet = new HashSet<>();
     private final ArrayDeque<JSONObject> pendingTracks = new ArrayDeque<>();
 
     private boolean enabled;
@@ -137,15 +134,12 @@ final class NativeShuffleEngine implements Player.Listener {
         player.removeListener(this);
         network.shutdownNow();
         metadata.clear();
-        recentIds.clear();
-        recentSet.clear();
         pendingTracks.clear();
     }
 
     @Override
     public void onMediaItemTransition(MediaItem item, int reason) {
         if (!enabled || released) return;
-        if (item != null) rememberPlayed(item.mediaId);
         pruneHistory();
         drainPendingTracks();
         maybePrefetch();
@@ -192,12 +186,6 @@ final class NativeShuffleEngine implements Player.Listener {
                 metadata.remove(metadata.keySet().iterator().next());
             }
         } catch (Exception ignored) { }
-    }
-
-    private void rememberPlayed(String id) {
-        if (id == null || id.isEmpty()) return;
-        if (recentSet.add(id)) recentIds.addLast(id);
-        while (recentIds.size() > HISTORY_LIMIT) recentSet.remove(recentIds.removeFirst());
     }
 
     private void pruneHistory() {
@@ -320,8 +308,7 @@ final class NativeShuffleEngine implements Player.Listener {
         Set<String> batchIds = new HashSet<>();
         for (JSONObject track : tracks) {
             String id = trackId(track);
-            if (id == null || !batchIds.add(id) || recentSet.contains(id)
-                    || isQueuedOrPending(id)) continue;
+            if (id == null || !batchIds.add(id) || isQueuedOrPending(id)) continue;
             rememberMetadata(track);
             pendingTracks.addLast(track);
         }
@@ -329,7 +316,8 @@ final class NativeShuffleEngine implements Player.Listener {
     }
 
     private boolean isQueuedOrPending(String id) {
-        for (int i = 0; i < player.getMediaItemCount(); i++) {
+        int currentIndex = Math.max(0, player.getCurrentMediaItemIndex());
+        for (int i = currentIndex; i < player.getMediaItemCount(); i++) {
             if (id.equals(player.getMediaItemAt(i).mediaId)) return true;
         }
         for (JSONObject pending : pendingTracks) {
