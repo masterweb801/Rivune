@@ -117,6 +117,62 @@ final class NativeShuffleEngine implements Player.Listener {
         maybePrefetch();
     }
 
+    JSONObject exportState() {
+        JSONObject state = new JSONObject();
+        JSONArray pending = new JSONArray();
+        JSONArray cached = new JSONArray();
+        try {
+            state.put("enabled", enabled);
+            state.put("start_id", startId == null ? JSONObject.NULL : startId);
+            state.put("cursor", cursor == null ? JSONObject.NULL : cursor);
+            state.put("wrapped", wrapped);
+            state.put("cycle_complete", cycleComplete);
+            state.put("single_track_catalogue", singleTrackCatalogue);
+            for (JSONObject track : pendingTracks) pending.put(new JSONObject(track.toString()));
+            for (JSONObject track : metadata.values()) cached.put(new JSONObject(track.toString()));
+            state.put("pending_tracks", pending);
+            state.put("metadata", cached);
+        } catch (Exception ignored) { }
+        return state;
+    }
+
+    void restoreState(JSONObject state) {
+        if (released || state == null || !state.optBoolean("enabled", false)) return;
+        String restoredStart = validApiId(state.optString("start_id", ""));
+        String restoredCursor = validApiId(state.optString("cursor", ""));
+        if (restoredStart == null || restoredCursor == null) return;
+        metadata.clear();
+        pendingTracks.clear();
+        JSONArray cached = state.optJSONArray("metadata");
+        if (cached != null) {
+            for (int i = 0; i < cached.length(); i++) {
+                JSONObject track = cached.optJSONObject(i);
+                if (track != null) rememberMetadata(track);
+            }
+        }
+        JSONArray pending = state.optJSONArray("pending_tracks");
+        if (pending != null) {
+            for (int i = 0; i < pending.length(); i++) {
+                JSONObject track = pending.optJSONObject(i);
+                if (track != null && trackId(track) != null) {
+                    rememberMetadata(track);
+                    pendingTracks.addLast(track);
+                }
+            }
+        }
+        enabled = true;
+        startId = restoredStart;
+        cursor = restoredCursor;
+        wrapped = state.optBoolean("wrapped", false);
+        cycleComplete = state.optBoolean("cycle_complete", false);
+        singleTrackCatalogue = state.optBoolean("single_track_catalogue", false);
+        requestInFlight = false;
+        retryAttempt = 0;
+        sessionGeneration++;
+        player.setShuffleModeEnabled(false);
+        maybePrefetch();
+    }
+
     void disable() {
         if (!enabled) return;
         enabled = false;
