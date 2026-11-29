@@ -118,6 +118,7 @@ final class NativePlaybackBridge {
     NativePlaybackBridge(Activity activity, WebView webView) {
         this.activity = activity;
         this.webView = webView;
+        PlaybackService.setWebAnalyticsActive(true);
         // Connect immediately so a saved native session can be restored even
         // when the WebView is offline or has not finished loading yet.
         connectToPlaybackService();
@@ -147,6 +148,7 @@ final class NativePlaybackBridge {
         released = true;
         pageReady = false;
         nativeModeEnabled = false;
+        PlaybackService.setWebAnalyticsActive(false);
         mainHandler.removeCallbacks(progressRunnable);
         if (controller != null) {
             controller.removeListener(playerListener);
@@ -199,6 +201,7 @@ final class NativePlaybackBridge {
                 value -> {
                     if (released) return;
                     nativeModeEnabled = "true".equals(value);
+                    PlaybackService.setWebAnalyticsActive(nativeModeEnabled);
                     if (!nativeModeEnabled) {
                         // The deployed page may not yet include the bridge contract.
                         // In that case leave its existing HTML audio player untouched.
