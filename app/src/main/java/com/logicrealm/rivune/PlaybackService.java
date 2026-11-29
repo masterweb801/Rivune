@@ -553,12 +553,13 @@ public final class PlaybackService extends MediaSessionService {
     public void onDestroy() {
         main.removeCallbacks(checkpointRunnable);
         main.removeCallbacks(analyticsRunnable);
+        // Save while the shuffle engine still owns its cursor and pending metadata.
+        stopPlaybackImmediately();
         if (shuffleEngine != null) {
             shuffleEngine.release();
             shuffleEngine = null;
         }
         if (instance == this) instance = null;
-        stopPlaybackImmediately();
         if (mediaSession != null) {
             mediaSession.release();
             mediaSession = null;
