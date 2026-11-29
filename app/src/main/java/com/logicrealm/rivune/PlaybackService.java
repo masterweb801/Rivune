@@ -107,6 +107,9 @@ public final class PlaybackService extends MediaSessionService {
                 new DefaultDataSource.Factory(this, httpFactory);
         player = new ExoPlayer.Builder(this)
                 .setMediaSourceFactory(new DefaultMediaSourceFactory(dataSourceFactory))
+                // Pause instead of unexpectedly routing audio to the phone speaker
+                // when wired or Bluetooth headphones are disconnected.
+                .setHandleAudioBecomingNoisy(true)
                 .build();
         // Media3 manages audio focus and interruption behaviour for the player.
         player.setAudioAttributes(AudioAttributes.DEFAULT, true);
