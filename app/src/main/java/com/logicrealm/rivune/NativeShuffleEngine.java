@@ -39,6 +39,7 @@ final class NativeShuffleEngine implements Player.Listener {
     private static final String API = "https://rivune.page.gd/api-shuffle.php";
     private static final int BATCH_LIMIT = 24;
     private static final int PREFETCH_REMAINING = 5;
+    private static final int HISTORY_LIMIT = 5;
     private static final int METADATA_LIMIT = 120;
     private static final long RETRY_BASE_MS = 5000L;
     private static final long RETRY_MAX_MS = 60000L;
