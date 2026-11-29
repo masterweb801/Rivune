@@ -185,6 +185,8 @@ final class NativePlaybackBridge {
                 controller = future.get();
                 controllerFuture = null;
                 controller.addListener(playerListener);
+                // Reassert ownership after the service has actually been created.
+                PlaybackService.setWebAnalyticsActive(true);
                 activateNativeModeIfReady();
             } catch (Exception error) {
                 controllerFuture = null;
