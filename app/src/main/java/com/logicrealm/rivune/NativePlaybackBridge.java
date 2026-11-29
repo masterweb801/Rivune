@@ -417,18 +417,20 @@ final class NativePlaybackBridge {
                 return null;
             }
 
-            MediaMetadata metadata = new MediaMetadata.Builder()
+            MediaMetadata.Builder metadataBuilder = new MediaMetadata.Builder()
                     .setTitle(track.optString("title", "RIVUNE track"))
                     .setArtist(track.optString("artist", ""))
-                    .setAlbumTitle(track.optString("album", ""))
-                    .build();
+                    .setAlbumTitle(track.optString("album", ""));
+            // Artwork is optional; older tracks may not have an embedded or manual cover.
+            String artworkUrl = resolveTrustedStreamUrl(track.optString("artwork_url", ""));
+            if (artworkUrl != null) metadataBuilder.setArtworkUri(Uri.parse(artworkUrl));
 
             return new MediaItem.Builder()
                     .setMediaId(id)
                     .setUri(Uri.parse(streamUrl))
                     // RIVUNE's library is MP3; stream.php uses a dynamic URL with no file extension.
                     .setMimeType(MimeTypes.AUDIO_MPEG)
-                    .setMediaMetadata(metadata)
+                    .setMediaMetadata(metadataBuilder.build())
                     .build();
         } catch (RuntimeException error) {
             Log.e("RivunePlayback", "Could not build Media3 media item", error);
