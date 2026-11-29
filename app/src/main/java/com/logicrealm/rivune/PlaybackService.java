@@ -34,6 +34,32 @@ public final class PlaybackService extends MediaSessionService {
 
     private ExoPlayer player;
     private MediaSession mediaSession;
+    private NativeShuffleEngine shuffleEngine;
+    private static volatile PlaybackService instance;
+
+    static void configureNativeShuffle(org.json.JSONObject track, org.json.JSONObject session) {
+        PlaybackService service = instance;
+        if (service != null && service.shuffleEngine != null) {
+            service.shuffleEngine.configure(track, session);
+        }
+    }
+
+    static void disableNativeShuffle() {
+        PlaybackService service = instance;
+        if (service != null && service.shuffleEngine != null) service.shuffleEngine.disable();
+    }
+
+    static boolean isNativeShuffleActive() {
+        PlaybackService service = instance;
+        return service != null && service.shuffleEngine != null
+                && service.shuffleEngine.isEnabled();
+    }
+
+    static org.json.JSONObject getNativeTrackMetadata(String id) {
+        PlaybackService service = instance;
+        return service == null || service.shuffleEngine == null
+                ? null : service.shuffleEngine.getTrackMetadata(id);
+    }
 
     @Override
     public void onCreate() {
@@ -84,6 +110,8 @@ public final class PlaybackService extends MediaSessionService {
                 .build();
         // Media3 manages audio focus and interruption behaviour for the player.
         player.setAudioAttributes(AudioAttributes.DEFAULT, true);
+        shuffleEngine = new NativeShuffleEngine(player);
+        instance = this;
         PendingIntent sessionActivity = PendingIntent.getActivity(
                 this,
                 0,
@@ -124,6 +152,11 @@ public final class PlaybackService extends MediaSessionService {
 
     @Override
     public void onDestroy() {
+        if (shuffleEngine != null) {
+            shuffleEngine.release();
+            shuffleEngine = null;
+        }
+        if (instance == this) instance = null;
         stopPlaybackImmediately();
         if (mediaSession != null) {
             mediaSession.release();

@@ -1,0 +1,51 @@
+# RIVUNE Android Native Shuffle
+
+## Scope
+This implementation moves cursor-based shuffle ownership into the Android Media3 playback service. The WebView starts sessions and renders native state; it does not fetch future shuffle batches.
+
+## Runtime flow
+1. Website sends `playTrack` with one selected track and `shuffleSession` seed.
+2. `NativePlaybackBridge` loads that selected item and forwards the seed to `PlaybackService`.
+3. `NativeShuffleEngine` requests `api-shuffle.php?mode=batch&limit=24...` on a dedicated single-thread executor.
+4. The engine saves the response cursor fields before locally shuffling the returned metadata list.
+5. It appends Media3 items, prefetching when five upcoming items remain.
+6. Once the server reports cycle completion, it requests a new random starting item and avoids the currently playing ID.
+7. Native state callbacks include queue IDs and corresponding track metadata so the page can reconstruct its UI after reconnect.
+
+## Reliability and limits
+- One network request is active at a time.
+- Connect/read timeouts are 8/12 seconds.
+- Failed requests use bounded exponential backoff up to 60 seconds; maintenance-mode 503 responses retry after 60 seconds.
+- Existing queued audio is not cleared on network errors.
+- Only JSON metadata is prefetched; audio remains streamed by Media3.
+- Stream and artwork URLs must resolve to HTTPS on `rivune.page.gd`.
+- Recent history is limited to five IDs; metadata cache is capped at 120 entries.
+- Media3's built-in shuffle mode remains disabled.
+- WebView `queueChanged` snapshots cannot overwrite an active native shuffle queue.
+- Cursor/session state is in memory for the service lifetime. Process-death restoration is not added in this iteration.
+
+## Files
+- `NativeShuffleEngine.java`: cursor API client, batch ordering, prefetch, retries, history pruning.
+- `PlaybackService.java`: service-owned engine lifecycle and bridge-facing accessors.
+- `NativePlaybackBridge.java`: seed handling, stale snapshot protection, queue metadata callback.
+- `app/build.gradle`: APK version increment to 1.0.4 (versionCode 5).
+
+## Build
+From the Android project root:
+```sh
+gradle clean assembleDebug
+```
+For a signed release, retain the existing `RIVUNE_STORE_FILE`, `RIVUNE_STORE_PASSWORD`, `RIVUNE_KEY_ALIAS`, and `RIVUNE_KEY_PASSWORD` Gradle properties and run:
+```sh
+gradle clean assembleRelease
+```
+
+## Acceptance tests
+1. Start Random; confirm the website sends one selected track and the app requests cursor batches.
+2. Let playback run until the service has appended at least two batches.
+3. Destroy/recreate the WebView renderer while playing; confirm audio and batch fetching continue.
+4. Reopen the page; confirm current track, queue metadata, position, and shuffle state are restored without resetting the cursor.
+5. Confirm no repeated IDs within a cycle when the catalogue is unchanged.
+6. Test fewer than 24 tracks, an empty catalogue, maintenance 503, offline recovery, and a deleted track.
+7. Turn shuffle off and verify ordinary website-managed playback remains functional.
+8. Confirm no audio files are downloaded by the shuffle engine.

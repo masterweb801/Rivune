@@ -1,0 +1,395 @@
+package com.logicrealm.rivune;
+
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.MediaMetadata;
+import androidx.media3.common.MimeTypes;
+import androidx.media3.common.Player;
+import androidx.media3.exoplayer.ExoPlayer;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URI;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/** Service-owned cursor shuffle; all HTTP work runs away from Media3's player thread. */
+final class NativeShuffleEngine implements Player.Listener {
+    private static final String TAG = "RivuneShuffle";
+    private static final String API = "https://rivune.page.gd/api-shuffle.php";
+    private static final int BATCH_LIMIT = 24;
+    private static final int PREFETCH_REMAINING = 5;
+    private static final int HISTORY_LIMIT = 5;
+    private static final int METADATA_LIMIT = 120;
+    private static final long RETRY_BASE_MS = 5000L;
+    private static final long RETRY_MAX_MS = 60000L;
+
+    private final ExoPlayer player;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final ExecutorService network = Executors.newSingleThreadExecutor();
+    private final LinkedHashMap<String, JSONObject> metadata = new LinkedHashMap<>();
+    private final ArrayDeque<String> recentIds = new ArrayDeque<>();
+    private final Set<String> recentSet = new HashSet<>();
+
+    private boolean enabled;
+    private boolean wrapped;
+    private boolean cycleComplete;
+    private boolean requestInFlight;
+    private boolean released;
+    private String startId;
+    private String cursor;
+    private int retryAttempt;
+    private int sessionGeneration;
+
+    private final Runnable retryRunnable = () -> {
+        if (enabled && !released && !requestInFlight) requestNextPage(true);
+    };
+
+    NativeShuffleEngine(ExoPlayer player) {
+        this.player = player;
+        player.addListener(this);
+        player.setShuffleModeEnabled(false);
+    }
+
+    boolean isEnabled() { return enabled; }
+
+    JSONObject getTrackMetadata(String id) {
+        JSONObject value = metadata.get(id);
+        if (value == null) return null;
+        try { return new JSONObject(value.toString()); }
+        catch (Exception ignored) { return null; }
+    }
+
+    void configure(JSONObject selectedTrack, JSONObject session) {
+        if (released) return;
+        if (session == null || !session.optBoolean("enabled", false)) {
+            disable();
+            return;
+        }
+        String selectedId = trackId(selectedTrack);
+        String nextStart = validApiId(session.optString("start_id", selectedId));
+        String nextCursor = validApiId(session.optString("cursor", selectedId));
+        if (selectedId == null || nextStart == null || nextCursor == null) {
+            Log.w(TAG, "Ignoring invalid shuffle seed");
+            return;
+        }
+        rememberMetadata(selectedTrack);
+
+        // playTrack is followed by queueChanged with the same start ID. After
+        // pagination advances, that old page cursor must never rewind the service.
+        if (enabled && nextStart.equals(startId)) {
+            maybePrefetch();
+            return;
+        }
+
+        enabled = true;
+        startId = nextStart;
+        cursor = nextCursor;
+        wrapped = session.optBoolean("wrapped", false);
+        cycleComplete = false;
+        retryAttempt = 0;
+        sessionGeneration++;
+        main.removeCallbacks(retryRunnable);
+        player.setShuffleModeEnabled(false);
+        maybePrefetch();
+    }
+
+    void disable() {
+        if (!enabled) return;
+        enabled = false;
+        sessionGeneration++;
+        main.removeCallbacks(retryRunnable);
+        Log.i(TAG, "Native cursor shuffle disabled");
+    }
+
+    void release() {
+        released = true;
+        enabled = false;
+        sessionGeneration++;
+        main.removeCallbacks(retryRunnable);
+        player.removeListener(this);
+        network.shutdownNow();
+        metadata.clear();
+        recentIds.clear();
+        recentSet.clear();
+    }
+
+    @Override
+    public void onMediaItemTransition(MediaItem item, int reason) {
+        if (!enabled || released) return;
+        if (item != null) rememberPlayed(item.mediaId);
+        pruneHistory();
+        maybePrefetch();
+    }
+
+    @Override
+    public void onEvents(Player ignored, Player.Events events) {
+        if (enabled && !released) maybePrefetch();
+    }
+
+    private void rememberMetadata(JSONObject track) {
+        String id = trackId(track);
+        if (id == null || track == null) return;
+        try {
+            metadata.put(id, new JSONObject(track.toString()));
+            while (metadata.size() > METADATA_LIMIT) {
+                metadata.remove(metadata.keySet().iterator().next());
+            }
+        } catch (Exception ignored) { }
+    }
+
+    private void rememberPlayed(String id) {
+        if (id == null || id.isEmpty()) return;
+        if (recentSet.add(id)) recentIds.addLast(id);
+        while (recentIds.size() > HISTORY_LIMIT) recentSet.remove(recentIds.removeFirst());
+    }
+
+    private void pruneHistory() {
+        int remove = player.getCurrentMediaItemIndex() - HISTORY_LIMIT;
+        if (remove > 0) player.removeMediaItems(0, remove);
+    }
+
+    private int upcomingCount() {
+        if (player.getMediaItemCount() == 0) return 0;
+        return Math.max(0, player.getMediaItemCount() - player.getCurrentMediaItemIndex() - 1);
+    }
+
+    private void maybePrefetch() {
+        if (!enabled || released || requestInFlight) return;
+        if (upcomingCount() <= PREFETCH_REMAINING) requestNextPage(false);
+    }
+
+    private void requestNextPage(boolean retry) {
+        if (!enabled || released || requestInFlight) return;
+        if (cycleComplete) {
+            requestRandomCycle();
+            return;
+        }
+        if (startId == null || cursor == null) return;
+        final int generation = sessionGeneration;
+        final String address = API + "?mode=batch&limit=" + BATCH_LIMIT
+                + "&start=" + startId + "&cursor=" + cursor
+                + "&wrapped=" + (wrapped ? "1" : "0");
+        requestInFlight = true;
+        network.execute(() -> {
+            HttpResult result = getJson(address);
+            main.post(() -> {
+                if (released || generation != sessionGeneration) return;
+                requestInFlight = false;
+                if (!result.success) { scheduleRetry(result.maintenance); return; }
+
+                retryAttempt = 0;
+                JSONObject body = result.body;
+                JSONArray tracks = body.optJSONArray("tracks");
+                String responseStart = validApiId(body.optString("start_id", startId));
+                String responseCursor = validApiId(body.optString("cursor", cursor));
+                if (responseStart != null) startId = responseStart;
+                if (responseCursor != null) cursor = responseCursor;
+                wrapped = body.optBoolean("wrapped", wrapped);
+                cycleComplete = body.optBoolean("cycle_complete", false);
+
+                List<JSONObject> batch = new ArrayList<>();
+                if (tracks != null) {
+                    for (int i = 0; i < tracks.length(); i++) {
+                        JSONObject track = tracks.optJSONObject(i);
+                        if (track != null && trackId(track) != null) batch.add(track);
+                    }
+                }
+                if (!batch.isEmpty()) {
+                    // Save cursor fields above before randomizing this response's order.
+                    Collections.shuffle(batch);
+                    appendTracks(batch);
+                    maybePrefetch();
+                } else if (cycleComplete) {
+                    if (body.optInt("total", -1) == 0) {
+                        Log.i(TAG, "Shuffle catalogue is empty");
+                    } else {
+                        requestRandomCycle();
+                    }
+                } else {
+                    scheduleRetry(false);
+                }
+            });
+        });
+    }
+
+    private void requestRandomCycle() {
+        if (!enabled || released || requestInFlight) return;
+        final int generation = sessionGeneration;
+        String avoid = player.getCurrentMediaItem() == null ? ""
+                : player.getCurrentMediaItem().mediaId;
+        final String address = API + "?mode=random"
+                + (validApiId(avoid) == null ? "" : "&avoid=" + avoid);
+        requestInFlight = true;
+        network.execute(() -> {
+            HttpResult result = getJson(address);
+            main.post(() -> {
+                if (released || generation != sessionGeneration) return;
+                requestInFlight = false;
+                if (!result.success) { scheduleRetry(result.maintenance); return; }
+                JSONArray tracks = result.body.optJSONArray("tracks");
+                JSONObject first = tracks == null || tracks.length() == 0
+                        ? null : tracks.optJSONObject(0);
+                if (first == null || trackId(first) == null) {
+                    Log.i(TAG, "Random endpoint returned no available tracks");
+                    cycleComplete = true;
+                    return;
+                }
+                String id = trackId(first);
+                rememberMetadata(first);
+                startId = validApiId(result.body.optString("start_id", id));
+                cursor = validApiId(result.body.optString("cursor", id));
+                if (startId == null) startId = id;
+                if (cursor == null) cursor = id;
+                wrapped = false;
+                cycleComplete = false;
+                retryAttempt = 0;
+                appendTracks(Collections.singletonList(first));
+                maybePrefetch();
+            });
+        });
+    }
+
+    private void appendTracks(List<JSONObject> tracks) {
+        List<MediaItem> items = new ArrayList<>();
+        Set<String> batchIds = new HashSet<>();
+        for (JSONObject track : tracks) {
+            String id = trackId(track);
+            if (id == null || !batchIds.add(id) || recentSet.contains(id)) continue;
+            rememberMetadata(track);
+            MediaItem item = buildMediaItem(track);
+            if (item != null) items.add(item);
+        }
+        if (items.isEmpty()) return;
+        boolean resumeAfterEnd = player.getPlaybackState() == Player.STATE_ENDED
+                && player.getPlayWhenReady();
+        player.addMediaItems(items);
+        if (resumeAfterEnd) {
+            player.seekToNextMediaItem();
+            player.prepare();
+            player.play();
+        }
+        Log.i(TAG, "Appended " + items.size() + " shuffle tracks");
+    }
+
+    private MediaItem buildMediaItem(JSONObject track) {
+        try {
+            String id = trackId(track);
+            String stream = resolveTrustedUrl(track.optString("stream_url", ""));
+            if (id == null || stream == null) return null;
+            MediaMetadata.Builder builder = new MediaMetadata.Builder()
+                    .setTitle(track.optString("title", "RIVUNE track"))
+                    .setArtist(track.optString("artist", ""))
+                    .setAlbumTitle(track.optString("album", ""));
+            String artwork = resolveTrustedUrl(track.optString("artwork_url", ""));
+            if (artwork != null) builder.setArtworkUri(Uri.parse(artwork));
+            return new MediaItem.Builder().setMediaId(id).setUri(Uri.parse(stream))
+                    .setMimeType(MimeTypes.AUDIO_MPEG)
+                    .setMediaMetadata(builder.build()).build();
+        } catch (Exception error) {
+            Log.w(TAG, "Skipping invalid shuffle track", error);
+            return null;
+        }
+    }
+
+    private String resolveTrustedUrl(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return null;
+        try {
+            URI resolved = new URI("https://rivune.page.gd/").resolve(new URI(raw.trim())).normalize();
+            if (!"https".equalsIgnoreCase(resolved.getScheme())
+                    || !"rivune.page.gd".equalsIgnoreCase(resolved.getHost())
+                    || resolved.getUserInfo() != null
+                    || (resolved.getPort() != -1 && resolved.getPort() != 443)
+                    || resolved.getPath() == null || !resolved.getPath().startsWith("/")) return null;
+            return resolved.toASCIIString();
+        } catch (Exception error) { return null; }
+    }
+
+    private void scheduleRetry(boolean maintenance) {
+        if (!enabled || released) return;
+        retryAttempt = Math.min(retryAttempt + 1, 8);
+        long delay = maintenance ? RETRY_MAX_MS
+                : Math.min(RETRY_MAX_MS, RETRY_BASE_MS << Math.min(retryAttempt - 1, 4));
+        main.removeCallbacks(retryRunnable);
+        main.postDelayed(retryRunnable, delay);
+        Log.w(TAG, "Shuffle request failed; retry in " + delay + "ms");
+    }
+
+    private HttpResult getJson(String address) {
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(address).openConnection();
+            connection.setRequestMethod("GET");
+            connection.setConnectTimeout(8000);
+            connection.setReadTimeout(12000);
+            connection.setRequestProperty("Accept", "application/json");
+            connection.setRequestProperty("User-Agent", "RIVUNE-Android/1.0");
+            int code = connection.getResponseCode();
+            InputStream stream = code >= 200 && code < 300
+                    ? connection.getInputStream() : connection.getErrorStream();
+            StringBuilder body = new StringBuilder();
+            if (stream != null) {
+                try (BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = reader.readLine()) != null) body.append(line);
+                }
+            }
+            JSONObject json = body.length() == 0 ? new JSONObject()
+                    : new JSONObject(body.toString());
+            if (code < 200 || code >= 300) {
+                return new HttpResult(false, code == 503
+                        && json.optBoolean("maintenance", false), json);
+            }
+            return new HttpResult(true, false, json);
+        } catch (Exception error) {
+            Log.w(TAG, "Shuffle API request failed", error);
+            return new HttpResult(false, false, new JSONObject());
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+    }
+
+    private String trackId(JSONObject track) {
+        if (track == null) return null;
+        Object value = track.opt("id");
+        if (value == null || value == JSONObject.NULL) return null;
+        String id = String.valueOf(value);
+        return id.matches("[A-Za-z0-9_-]{1,128}") ? id : null;
+    }
+
+    private String validApiId(String value) {
+        if (value == null) return null;
+        String id = value.trim();
+        return id.matches("[0-9]{1,18}") ? id : null;
+    }
+
+    private static final class HttpResult {
+        final boolean success;
+        final boolean maintenance;
+        final JSONObject body;
+        HttpResult(boolean success, boolean maintenance, JSONObject body) {
+            this.success = success;
+            this.maintenance = maintenance;
+            this.body = body;
+        }
+    }
+}

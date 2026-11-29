@@ -237,7 +237,20 @@ final class NativePlaybackBridge {
                     break;
                 case "queueChanged":
                     readLibrary(payload);
-                    replaceQueueFromSnapshot(payload, controller.isPlaying());
+                    JSONObject queueShuffle = payload.optJSONObject("shuffleSession");
+                    if (PlaybackService.isNativeShuffleActive()) {
+                        // Page snapshots and reconnects cannot replace the service-owned queue.
+                        if (queueShuffle != null && !queueShuffle.optBoolean("enabled", true)) {
+                            PlaybackService.disableNativeShuffle();
+                            replaceQueueFromSnapshot(payload, controller.isPlaying());
+                        }
+                    } else if (queueShuffle != null && queueShuffle.optBoolean("enabled", false)) {
+                        JSONObject current = controller.getCurrentMediaItem() == null ? null
+                                : library.get(controller.getCurrentMediaItem().mediaId);
+                        PlaybackService.configureNativeShuffle(current, queueShuffle);
+                    } else {
+                        replaceQueueFromSnapshot(payload, controller.isPlaying());
+                    }
                     publishState();
                     break;
                 case "playTrack":
@@ -264,7 +277,12 @@ final class NativePlaybackBridge {
                     publishState();
                     break;
                 case "shuffleChanged":
-                    controller.setShuffleModeEnabled(payload.optBoolean("enabled", false));
+                    if (!payload.optBoolean("enabled", false)) {
+                        PlaybackService.disableNativeShuffle();
+                    }
+                    // Media3's built-in shuffle order stays disabled. Native
+                    // cursor batches are randomized independently by the service.
+                    controller.setShuffleModeEnabled(false);
                     publishState();
                     break;
                 default:
@@ -320,8 +338,15 @@ final class NativePlaybackBridge {
         }
 
         controller.setMediaItems(items, index, 0L);
+        controller.setShuffleModeEnabled(false);
         controller.prepare();
         controller.play();
+        JSONObject shuffleSession = payload.optJSONObject("shuffleSession");
+        if (shuffleSession != null && shuffleSession.optBoolean("enabled", false)) {
+            PlaybackService.configureNativeShuffle(selectedTrack, shuffleSession);
+        } else {
+            PlaybackService.disableNativeShuffle();
+        }
         publishState();
     }
 
@@ -509,11 +534,20 @@ final class NativePlaybackBridge {
             JSONObject state = new JSONObject();
             state.put("trackId", trackId == null ? JSONObject.NULL : jsonTrackId(trackId));
             state.put("queueTrackIds", queueIds);
+            JSONArray trackMetadata = new JSONArray();
+            for (int i = 0; i < controller.getMediaItemCount(); i++) {
+                String queuedId = controller.getMediaItemAt(i).mediaId;
+                JSONObject track = library.get(queuedId);
+                if (track == null) track = PlaybackService.getNativeTrackMetadata(queuedId);
+                if (track != null) trackMetadata.put(track);
+            }
+            state.put("tracks", trackMetadata);
             state.put("currentIndex", controller.getCurrentMediaItemIndex());
             state.put("isPlaying", controller.isPlaying());
             state.put("positionMs", Math.max(0L, controller.getCurrentPosition()));
             state.put("durationMs", duration);
-            state.put("shuffleEnabled", controller.getShuffleModeEnabled());
+            state.put("shuffleEnabled", PlaybackService.isNativeShuffleActive()
+                    || controller.getShuffleModeEnabled());
             state.put("volume", controller.getVolume());
 
             webView.post(() -> webView.evaluateJavascript(
