@@ -290,6 +290,7 @@ final class NativeShuffleEngine implements Player.Listener {
                 }
                 String id = trackId(first);
                 singleTrackCatalogue = result.body.optInt("total", -1) == 1;
+                boolean alreadyQueued = isQueuedOrPending(id);
                 rememberMetadata(first);
                 startId = validApiId(result.body.optString("start_id", id));
                 cursor = validApiId(result.body.optString("cursor", id));
@@ -299,7 +300,9 @@ final class NativeShuffleEngine implements Player.Listener {
                 cycleComplete = false;
                 retryAttempt = 0;
                 appendTracks(Collections.singletonList(first));
-                maybePrefetch();
+                // If the random result is already current, upcoming, or pending,
+                // wait for a player transition instead of hammering the API.
+                if (!alreadyQueued) maybePrefetch();
             });
         });
     }
