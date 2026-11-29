@@ -110,6 +110,11 @@ public final class PlaybackService extends MediaSessionService {
         }
     };
 
+    static void clearCheckpoint(android.content.Context context) {
+        context.getSharedPreferences(CHECKPOINT_PREFS, MODE_PRIVATE).edit()
+                .remove(CHECKPOINT_KEY).apply();
+    }
+
     static void rememberTrackMetadata(JSONObject track) {
         PlaybackService service = instance;
         if (service != null) service.rememberMetadata(track);
@@ -506,8 +511,6 @@ public final class PlaybackService extends MediaSessionService {
             player.stop();
             player.clearMediaItems();
         }
-        getSharedPreferences(CHECKPOINT_PREFS, MODE_PRIVATE).edit()
-                .remove(CHECKPOINT_KEY).apply();
         stopForeground(STOP_FOREGROUND_REMOVE);
     }
 
