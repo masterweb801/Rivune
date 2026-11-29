@@ -76,6 +76,7 @@ public final class PlaybackService extends MediaSessionService {
     private boolean analyticsSubmitted;
     private boolean destroying;
     private boolean checkpointExplicitlyCleared;
+    private volatile boolean webAnalyticsActive;
 
     private final Runnable checkpointRunnable = new Runnable() {
         @Override public void run() {
@@ -133,6 +134,14 @@ public final class PlaybackService extends MediaSessionService {
             service.rememberMetadata(track);
             service.shuffleEngine.configure(track, session);
             service.saveCheckpoint();
+        }
+    }
+
+    static void setWebAnalyticsActive(boolean active) {
+        PlaybackService service = instance;
+        if (service != null) {
+            service.webAnalyticsActive = active;
+            service.main.post(service::resetAnalyticsSample);
         }
     }
 
@@ -436,6 +445,9 @@ public final class PlaybackService extends MediaSessionService {
     }
 
     private void sampleNativeAnalytics() {
+        // While the WebView is alive, its existing listener owns qualification
+        // and event submission. Native reporting takes over only when detached.
+        if (webAnalyticsActive) return;
         if (player == null || !player.isPlaying() || player.getCurrentMediaItem() == null) {
             resetAnalyticsSample();
             return;
