@@ -297,7 +297,9 @@ final class NativePlaybackBridge {
                     break;
                 case "next":
                     ignoreNextQueueSnapshot = false;
-                    controller.seekToNextMediaItem();
+                    if (!PlaybackService.requestNativeNext()) {
+                        controller.seekToNextMediaItem();
+                    }
                     break;
                 case "previous":
                     ignoreNextQueueSnapshot = false;
