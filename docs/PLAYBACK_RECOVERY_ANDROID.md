@@ -5,7 +5,7 @@ The MediaSession playback service writes a private SharedPreferences checkpoint 
 - Current track ID and full track metadata, including stream and artwork URLs.
 - A bounded queue window: up to five previous tracks, current track, and up to 24 upcoming tracks.
 - Current playback position, volume, and play intent.
-- Native shuffle cursor/session state, pending metadata, and bounded metadata cache.
+- Native shuffle cursor/session state, pending metadata, bounded metadata cache, and queued Next requests waiting for a batch.
 - Native analytics play ID and qualifying listened-time progress.
 
 The checkpoint is refreshed after player events and every five seconds during playback. It is local app data, not cloud storage. It survives Activity/WebView recreation, ordinary process death, and app upgrades. Clearing app data or uninstalling the app removes it.
