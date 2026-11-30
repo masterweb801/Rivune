@@ -11,6 +11,7 @@ This implementation moves cursor-based shuffle ownership into the Android Media3
 5. It appends Media3 items, prefetching when five upcoming items remain.
 6. Once the server reports cycle completion, it requests a new random starting item and avoids the currently playing ID.
 7. Native state callbacks include queue IDs and corresponding track metadata so the page can reconstruct its UI after reconnect.
+8. Next commands are handled by the native shuffle engine: if no upcoming Media3 item exists yet, the requested skip is queued until the next metadata batch arrives, then applied exactly once.
 
 ## Reliability and limits
 - One network request is active at a time.
@@ -22,14 +23,15 @@ This implementation moves cursor-based shuffle ownership into the Android Media3
 - Up to five previous Media3 items are retained for the Previous control; metadata cache is capped at 120 entries. The Media3 queue is capped at 24 upcoming items; overflow from a fetched batch is held as JSON metadata until queue capacity opens. Tracks already in the current/upcoming native queue or pending metadata are not appended again. Previous-history items do not block a small catalogue from starting its next cycle.
 - Media3's built-in shuffle mode remains disabled.
 - WebView `queueChanged` snapshots cannot overwrite an active native shuffle queue.
+- A Next press at an empty queue is retained while a batch is loading and applied when an upcoming item arrives; pending Next presses are checkpointed and bounded to 24.
 - A one-track catalogue stops prefetching instead of repeatedly requesting the same track. If a new-cycle random result is already current, upcoming, or pending, the engine waits for a player transition rather than repeatedly querying the API. HTTP 404/410 for a queued track is skipped when another item is available; if the queue is empty, the engine waits for the next batch to resume playback.
-- Cursor/session state is in memory for the service lifetime. Process-death restoration is not added in this iteration.
+- Cursor/session state, pending metadata, and pending Next requests are included in the service playback checkpoint for process-death recovery.
 
 ## Files
 - `NativeShuffleEngine.java`: cursor API client, batch ordering, prefetch, retries, history pruning.
 - `PlaybackService.java`: service-owned engine lifecycle and bridge-facing accessors.
 - `NativePlaybackBridge.java`: seed handling, stale snapshot protection, queue metadata callback.
-- `app/build.gradle`: APK version increment to 1.0.5 (versionCode 6).
+- `app/build.gradle`: APK version increment to 1.0.7 (versionCode 8).
 
 ## Build
 From the Android project root:
