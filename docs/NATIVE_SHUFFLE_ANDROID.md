@@ -52,3 +52,5 @@ gradle clean assembleRelease
 6. Test fewer than 24 tracks, an empty catalogue, maintenance 503, offline recovery, and a deleted track.
 7. Turn shuffle off and verify ordinary website-managed playback remains functional.
 8. Confirm no audio files are downloaded by the shuffle engine.
+9. Press Next before the first shuffle batch returns; confirm the request is held and exactly one next track starts when metadata arrives.
+10. Press Next repeatedly with a short queue; confirm each request advances one track, with no lost or double skips.
