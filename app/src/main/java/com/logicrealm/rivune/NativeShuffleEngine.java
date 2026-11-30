@@ -60,6 +60,7 @@ final class NativeShuffleEngine implements Player.Listener {
     private String cursor;
     private int retryAttempt;
     private int sessionGeneration;
+    private int pendingNextCount;
 
     private final Runnable retryRunnable = () -> {
         if (enabled && !released && !requestInFlight) requestNextPage(true);
@@ -72,6 +73,18 @@ final class NativeShuffleEngine implements Player.Listener {
     }
 
     boolean isEnabled() { return enabled; }
+
+    /** Advance now, or remember the user's Next request until a batch arrives. */
+    void requestNext() {
+        if (!enabled || released) return;
+        if (player.hasNextMediaItem()) {
+            player.seekToNextMediaItem();
+            return;
+        }
+        pendingNextCount = Math.min(24, pendingNextCount + 1);
+        drainPendingTracks();
+        maybePrefetch();
+    }
 
     JSONObject getTrackMetadata(String id) {
         JSONObject value = metadata.get(id);
@@ -128,6 +141,7 @@ final class NativeShuffleEngine implements Player.Listener {
             state.put("wrapped", wrapped);
             state.put("cycle_complete", cycleComplete);
             state.put("single_track_catalogue", singleTrackCatalogue);
+            state.put("pending_next_count", pendingNextCount);
             for (JSONObject track : pendingTracks) pending.put(new JSONObject(track.toString()));
             for (JSONObject track : metadata.values()) cached.put(new JSONObject(track.toString()));
             state.put("pending_tracks", pending);
@@ -166,6 +180,7 @@ final class NativeShuffleEngine implements Player.Listener {
         wrapped = state.optBoolean("wrapped", false);
         cycleComplete = state.optBoolean("cycle_complete", false);
         singleTrackCatalogue = state.optBoolean("single_track_catalogue", false);
+        pendingNextCount = Math.max(0, Math.min(24, state.optInt("pending_next_count", 0)));
         requestInFlight = false;
         retryAttempt = 0;
         sessionGeneration++;
@@ -180,6 +195,7 @@ final class NativeShuffleEngine implements Player.Listener {
         requestInFlight = false;
         main.removeCallbacks(retryRunnable);
         pendingTracks.clear();
+        pendingNextCount = 0;
         Log.i(TAG, "Native cursor shuffle disabled");
     }
 
@@ -192,6 +208,7 @@ final class NativeShuffleEngine implements Player.Listener {
         network.shutdownNow();
         metadata.clear();
         pendingTracks.clear();
+        pendingNextCount = 0;
     }
 
     @Override
@@ -405,12 +422,22 @@ final class NativeShuffleEngine implements Player.Listener {
                 || player.getPlaybackState() == Player.STATE_IDLE)
                 && player.getPlayWhenReady();
         player.addMediaItems(items);
-        if (resumeAfterEnd) {
+        while (pendingNextCount > 0 && player.hasNextMediaItem()) {
+            pendingNextCount--;
             player.seekToNextMediaItem();
+        }
+        if (resumeAfterEnd) {
+            if (pendingNextCount == 0 && player.getCurrentMediaItemIndex() == player.getMediaItemCount() - 1) {
+                // No queued item was available when playback ended; wait for another batch.
+                maybePrefetch();
+            } else if (pendingNextCount == 0) {
+                player.seekToNextMediaItem();
+            }
             player.prepare();
             player.play();
         }
-        Log.i(TAG, "Appended " + items.size() + " shuffle tracks; pending=" + pendingTracks.size());
+        Log.i(TAG, "Appended " + items.size() + " shuffle tracks; pending=" + pendingTracks.size()
+                + ", pendingNext=" + pendingNextCount);
     }
 
     private MediaItem buildMediaItem(JSONObject track) {
