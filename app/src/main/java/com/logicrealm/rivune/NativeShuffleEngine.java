@@ -422,15 +422,16 @@ final class NativeShuffleEngine implements Player.Listener {
                 || player.getPlaybackState() == Player.STATE_IDLE)
                 && player.getPlayWhenReady();
         player.addMediaItems(items);
+        boolean advancedForPendingNext = false;
         while (pendingNextCount > 0 && player.hasNextMediaItem()) {
             pendingNextCount--;
             player.seekToNextMediaItem();
+            advancedForPendingNext = true;
         }
         if (resumeAfterEnd) {
-            if (pendingNextCount == 0 && player.getCurrentMediaItemIndex() == player.getMediaItemCount() - 1) {
-                // No queued item was available when playback ended; wait for another batch.
-                maybePrefetch();
-            } else if (pendingNextCount == 0) {
+            // A queued Next request already selected the next item. Do not
+            // advance a second time just because playback had reached the end.
+            if (!advancedForPendingNext && player.hasNextMediaItem()) {
                 player.seekToNextMediaItem();
             }
             player.prepare();
