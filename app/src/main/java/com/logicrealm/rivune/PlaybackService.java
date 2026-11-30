@@ -146,6 +146,15 @@ public final class PlaybackService extends MediaSessionService {
         }
     }
 
+    static boolean requestNativeNext() {
+        PlaybackService service = instance;
+        if (service == null || service.shuffleEngine == null
+                || !service.shuffleEngine.isEnabled()) return false;
+        service.shuffleEngine.requestNext();
+        service.saveCheckpoint();
+        return true;
+    }
+
     static void disableNativeShuffle() {
         PlaybackService service = instance;
         if (service != null && service.shuffleEngine != null) {
