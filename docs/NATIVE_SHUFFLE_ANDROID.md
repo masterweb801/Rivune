@@ -20,6 +20,8 @@ This implementation moves cursor-based shuffle ownership into the Android Media3
 - Existing queued audio is not cleared on network errors.
 - Only JSON metadata is prefetched; audio remains streamed by Media3.
 - Stream and artwork URLs must resolve to HTTPS on `rivune.page.gd`.
+- Audio request headers are resolved at each DataSource open, so a WebView cookie or User-Agent that becomes available after service creation is still applied to subsequent stream requests.
+- The audio pipeline does not force an MP3 extractor from metadata; Media3 inspects the actual response bytes. Playback errors include nested HTTP status and response Content-Type/Content-Length diagnostics when available.
 - Up to five previous Media3 items are retained for the Previous control; metadata cache is capped at 120 entries. The Media3 queue is capped at 24 upcoming items; overflow from a fetched batch is held as JSON metadata until queue capacity opens. Tracks already in the current/upcoming native queue or pending metadata are not appended again. Previous-history items do not block a small catalogue from starting its next cycle.
 - Media3's built-in shuffle mode remains disabled.
 - WebView `queueChanged` snapshots cannot overwrite an active native shuffle queue.
@@ -32,7 +34,7 @@ This implementation moves cursor-based shuffle ownership into the Android Media3
 - `NativeShuffleEngine.java`: cursor API client, batch ordering, prefetch, retries, history pruning.
 - `PlaybackService.java`: service-owned engine lifecycle and bridge-facing accessors.
 - `NativePlaybackBridge.java`: seed handling, stale snapshot protection, queue metadata callback.
-- `app/build.gradle`: APK version increment to 1.0.8 (versionCode 9).
+- `app/build.gradle`: APK version increment to 1.0.9 (versionCode 10).
 
 ## Build
 From the Android project root:
@@ -54,6 +56,7 @@ gradle clean assembleRelease
 7. Turn shuffle off and verify ordinary website-managed playback remains functional.
 8. Confirm no audio files are downloaded by the shuffle engine.
 9. Press Next before the first shuffle batch returns; confirm the request is held and exactly one next track starts when metadata arrives.
+10. Launch with a saved session; confirm checkpoint restoration does not start an audio network request until Play is explicitly pressed.
 10. Press Next repeatedly with a short queue; confirm each request advances one track, with no lost or double skips.
 11. Confirm the website forwards Next even if its reconstructed queue is temporarily empty.
 12. Confirm the Android notification exposes Next while the first shuffle batch is loading and that it uses the same native shuffle request path.
