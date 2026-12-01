@@ -140,6 +140,7 @@ final class NativePlaybackBridge {
     void onPageFinished(String url) {
         if (!isTrustedPage(url) || released) return;
         pageReady = true;
+        refreshRequestContext();
         connectToPlaybackService();
         activateNativeModeIfReady();
     }
@@ -162,12 +163,18 @@ final class NativePlaybackBridge {
         pendingMessages.clear();
     }
 
-    private void connectToPlaybackService() {
-        if (controller != null || controllerFuture != null || released) return;
-
+    private void refreshRequestContext() {
+        if (released || !isTrustedPage(webView.getUrl())) return;
         String userAgent = webView.getSettings().getUserAgentString();
         String cookie = CookieManager.getInstance().getCookie("https://rivune.page.gd/");
         PlaybackService.setWebRequestContext(userAgent, cookie);
+    }
+
+    private void connectToPlaybackService() {
+        // Refresh even when a controller is already connected. The service's
+        // ResolvingDataSource reads this context for every new stream request.
+        refreshRequestContext();
+        if (controller != null || controllerFuture != null || released) return;
 
         SessionToken token = new SessionToken(
                 activity,
@@ -290,6 +297,10 @@ final class NativePlaybackBridge {
                     playTrack(payload);
                     break;
                 case "play":
+                    if (controller.getPlaybackState() == Player.STATE_IDLE
+                            && controller.getMediaItemCount() > 0) {
+                        controller.prepare();
+                    }
                     controller.play();
                     break;
                 case "pause":
@@ -513,7 +524,6 @@ final class NativePlaybackBridge {
                     .setMediaId(id)
                     .setUri(Uri.parse(streamUrl))
                     // RIVUNE's library is MP3; stream.php uses a dynamic URL with no file extension.
-                    .setMimeType(MimeTypes.AUDIO_MPEG)
                     .setMediaMetadata(metadataBuilder.build())
                     .build();
         } catch (RuntimeException error) {
