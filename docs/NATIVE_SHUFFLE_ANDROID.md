@@ -24,6 +24,7 @@ This implementation moves cursor-based shuffle ownership into the Android Media3
 - Media3's built-in shuffle mode remains disabled.
 - WebView `queueChanged` snapshots cannot overwrite an active native shuffle queue.
 - A Next press at an empty queue is retained while a batch is loading and applied when an upcoming item arrives; pending Next presses are checkpointed and bounded to 24.
+- The Android notification advertises a dedicated Next session command so its control remains visible even when the current shuffle queue has no upcoming item yet. The command routes to `NativeShuffleEngine.requestNext()` while shuffle is active and to the ordinary Media3 queue otherwise.
 - A one-track catalogue stops prefetching instead of repeatedly requesting the same track. If a new-cycle random result is already current, upcoming, or pending, the engine waits for a player transition rather than repeatedly querying the API. HTTP 404/410 for a queued track is skipped when another item is available; if the queue is empty, the engine waits for the next batch to resume playback.
 - Cursor/session state, pending metadata, and pending Next requests are included in the service playback checkpoint for process-death recovery.
 
@@ -31,7 +32,7 @@ This implementation moves cursor-based shuffle ownership into the Android Media3
 - `NativeShuffleEngine.java`: cursor API client, batch ordering, prefetch, retries, history pruning.
 - `PlaybackService.java`: service-owned engine lifecycle and bridge-facing accessors.
 - `NativePlaybackBridge.java`: seed handling, stale snapshot protection, queue metadata callback.
-- `app/build.gradle`: APK version increment to 1.0.7 (versionCode 8).
+- `app/build.gradle`: APK version increment to 1.0.8 (versionCode 9).
 
 ## Build
 From the Android project root:
