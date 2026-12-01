@@ -251,10 +251,8 @@ public final class PlaybackService extends MediaSessionService {
                     Map<String, String> headers = new LinkedHashMap<>();
                     headers.put("Referer", "https://rivune.page.gd/");
                     headers.put("Origin", "https://rivune.page.gd");
-                    String userAgent = webUserAgent;
-                    if (userAgent != null && !userAgent.trim().isEmpty()) {
-                        headers.put("User-Agent", userAgent);
-                    }
+                    // User-Agent is configured at the HttpDataSource layer; Media3
+                    // explicitly excludes it from DataSpec request headers.
                     String cookie = webCookie;
                     try {
                         String currentCookie = CookieManager.getInstance()
