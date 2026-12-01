@@ -112,6 +112,13 @@ public final class PlaybackService extends MediaSessionService {
     private final Player.Listener serviceListener = new Player.Listener() {
         @Override public void onEvents(Player ignored, Player.Events events) {
             if (destroying) return;
+            // MediaSession play commands set playWhenReady. A restored queue is
+            // intentionally left unprepared until the user explicitly presses Play.
+            if (player != null && player.getPlayWhenReady()
+                    && player.getPlaybackState() == Player.STATE_IDLE
+                    && player.getMediaItemCount() > 0) {
+                player.prepare();
+            }
             saveCheckpoint();
             scheduleCheckpoint();
             scheduleAnalytics();
