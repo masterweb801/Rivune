@@ -8,6 +8,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -23,9 +24,16 @@ import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.session.CommandButton;
 import androidx.media3.session.DefaultMediaNotificationProvider;
 import androidx.media3.session.MediaSession;
 import androidx.media3.session.MediaSessionService;
+import androidx.media3.session.SessionCommand;
+import androidx.media3.session.SessionResult;
+import androidx.media3.session.SessionCommands;
+
+import com.google.common.util.concurrent.Futures;
+import com.google.common.util.concurrent.ListenableFuture;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -34,6 +42,7 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -42,6 +51,8 @@ import java.util.concurrent.Executors;
 
 public final class PlaybackService extends MediaSessionService {
     private static final String TAG = "RivunePlaybackService";
+    private static final SessionCommand SHUFFLE_NEXT_COMMAND =
+            new SessionCommand("com.logicrealm.rivune.NATIVE_SHUFFLE_NEXT", Bundle.EMPTY);
     private static final String PLAYBACK_CHANNEL_ID = "rivune_media_playback_v3";
     private static final String CHECKPOINT_PREFS = "rivune_playback_checkpoint";
     private static final String CHECKPOINT_KEY = "state";
@@ -248,9 +259,53 @@ public final class PlaybackService extends MediaSessionService {
                 this, 0, new Intent(this, MainActivity.class),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
+        CommandButton nextButton = new CommandButton.Builder(CommandButton.ICON_NEXT)
+                .setDisplayName("Next")
+                .setSessionCommand(SHUFFLE_NEXT_COMMAND)
+                .setSlots(new int[]{CommandButton.SLOT_FORWARD})
+                .build();
+
         mediaSession = new MediaSession.Builder(this, player)
                 .setId("rivune-playback")
                 .setSessionActivity(sessionActivity)
+                // Keep Next available even when a shuffle batch is still loading.
+                .setMediaButtonPreferences(Collections.singletonList(nextButton))
+                .setCallback(new MediaSession.Callback() {
+                    @Override
+                    public ListenableFuture<MediaSession.ConnectionResult> onConnectAsync(
+                            MediaSession session, MediaSession.ControllerInfo controller) {
+                        SessionCommands commands =
+                                MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+                                        .buildUpon()
+                                        .add(SHUFFLE_NEXT_COMMAND)
+                                        .build();
+                        return Futures.immediateFuture(
+                                new MediaSession.ConnectionResult.AcceptedResultBuilder(
+                                        session, controller)
+                                        .setAvailableSessionCommands(commands)
+                                        .build());
+                    }
+
+                    @Override
+                    public ListenableFuture<SessionResult> onCustomCommand(
+                            MediaSession session,
+                            MediaSession.ControllerInfo controller,
+                            SessionCommand customCommand,
+                            Bundle args) {
+                        if (SHUFFLE_NEXT_COMMAND.customAction.equals(customCommand.customAction)) {
+                            if (shuffleEngine != null && shuffleEngine.isEnabled()) {
+                                shuffleEngine.requestNext();
+                            } else if (player != null && player.hasNextMediaItem()) {
+                                player.seekToNextMediaItem();
+                            }
+                            saveCheckpoint();
+                            return Futures.immediateFuture(
+                                    new SessionResult(SessionResult.RESULT_SUCCESS));
+                        }
+                        return Futures.immediateFuture(
+                                new SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED));
+                    }
+                })
                 .build();
 
         restoreCheckpoint();
