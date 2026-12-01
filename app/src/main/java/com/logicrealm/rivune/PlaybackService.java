@@ -22,6 +22,8 @@ import androidx.media3.common.MimeTypes;
 import androidx.media3.common.Player;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.datasource.DataSpec;
+import androidx.media3.datasource.ResolvingDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.session.CommandButton;
@@ -67,7 +69,8 @@ public final class PlaybackService extends MediaSessionService {
 
     static void setWebRequestContext(String userAgent, String cookie) {
         if (userAgent != null && !userAgent.trim().isEmpty()) webUserAgent = userAgent;
-        if (cookie != null && !cookie.trim().isEmpty()) webCookie = cookie;
+        // A null/empty cookie is meaningful: never retain an expired WebView cookie.
+        webCookie = cookie == null || cookie.trim().isEmpty() ? null : cookie;
     }
 
     private ExoPlayer player;
@@ -231,24 +234,38 @@ public final class PlaybackService extends MediaSessionService {
                         .build()
         );
 
-        Map<String, String> requestHeaders = new LinkedHashMap<>();
-        requestHeaders.put("Referer", "https://rivune.page.gd/");
-        requestHeaders.put("Origin", "https://rivune.page.gd");
-        if (webCookie != null && !webCookie.trim().isEmpty()) {
-            requestHeaders.put("Cookie", webCookie);
-        }
-
         DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
-                .setUserAgent(webUserAgent == null || webUserAgent.trim().isEmpty()
-                        ? "Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 "
-                                + "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
-                        : webUserAgent)
-                .setDefaultRequestProperties(requestHeaders);
-        DefaultDataSource.Factory dataSourceFactory =
+                .setUserAgent("RIVUNE-Android/1.0");
+        DefaultDataSource.Factory upstreamFactory =
                 new DefaultDataSource.Factory(this, httpFactory);
+        // Resolve headers for every audio request, not just when the service is created.
+        // WebView cookies can arrive or rotate after the MediaSession has connected.
+        ResolvingDataSource.Factory audioFactory = new ResolvingDataSource.Factory(
+                upstreamFactory,
+                dataSpec -> {
+                    Map<String, String> headers = new LinkedHashMap<>();
+                    headers.put("Referer", "https://rivune.page.gd/");
+                    headers.put("Origin", "https://rivune.page.gd");
+                    String userAgent = webUserAgent;
+                    if (userAgent != null && !userAgent.trim().isEmpty()) {
+                        headers.put("User-Agent", userAgent);
+                    }
+                    String cookie = webCookie;
+                    try {
+                        String currentCookie = CookieManager.getInstance()
+                                .getCookie("https://rivune.page.gd/");
+                        if (currentCookie != null && !currentCookie.trim().isEmpty()) {
+                            cookie = currentCookie;
+                            webCookie = currentCookie;
+                        }
+                    } catch (RuntimeException ignored) { }
+                    if (cookie != null && !cookie.trim().isEmpty()) {
+                        headers.put("Cookie", cookie);
+                    }
+                    return dataSpec.buildUpon().setHttpRequestHeaders(headers).build();
+                });
         player = new ExoPlayer.Builder(this)
-                .setMediaSourceFactory(new DefaultMediaSourceFactory(dataSourceFactory))
-                .setHandleAudioBecomingNoisy(true)
+                .setMediaSourceFactory(new DefaultMediaSourceFactory(audioFactory))                .setHandleAudioBecomingNoisy(true)
                 .build();
         player.setAudioAttributes(AudioAttributes.DEFAULT, true);
         shuffleEngine = new NativeShuffleEngine(player);
@@ -371,8 +388,9 @@ public final class PlaybackService extends MediaSessionService {
                     state.optDouble("volume", 1d))));
             JSONObject shuffle = state.optJSONObject("shuffle");
             if (shuffle != null) shuffleEngine.restoreState(shuffle);
-            player.prepare();
-            if (state.optBoolean("was_playing", false)) player.play();
+            // Restore state silently. Network playback starts only after an explicit
+            // Play command from the user or the connected WebView.
+            player.pause();
             Log.i(TAG, "Restored checkpoint for track "
                     + (player.getCurrentMediaItem() == null ? "unknown"
                     : player.getCurrentMediaItem().mediaId));
