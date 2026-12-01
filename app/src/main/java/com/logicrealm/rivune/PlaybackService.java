@@ -272,18 +272,16 @@ public final class PlaybackService extends MediaSessionService {
                 .setMediaButtonPreferences(Collections.singletonList(nextButton))
                 .setCallback(new MediaSession.Callback() {
                     @Override
-                    public ListenableFuture<MediaSession.ConnectionResult> onConnectAsync(
+                    public MediaSession.ConnectionResult onConnect(
                             MediaSession session, MediaSession.ControllerInfo controller) {
                         SessionCommands commands =
                                 MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
                                         .buildUpon()
                                         .add(SHUFFLE_NEXT_COMMAND)
                                         .build();
-                        return Futures.immediateFuture(
-                                new MediaSession.ConnectionResult.AcceptedResultBuilder(
-                                        session, controller)
-                                        .setAvailableSessionCommands(commands)
-                                        .build());
+                        return new MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                                .setAvailableSessionCommands(commands)
+                                .build();
                     }
 
                     @Override
