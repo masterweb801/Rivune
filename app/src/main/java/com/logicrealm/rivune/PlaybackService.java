@@ -18,11 +18,9 @@ import android.webkit.CookieManager;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
-import androidx.media3.common.MimeTypes;
 import androidx.media3.common.Player;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
-import androidx.media3.datasource.DataSpec;
 import androidx.media3.datasource.ResolvingDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
@@ -484,7 +482,6 @@ public final class PlaybackService extends MediaSessionService {
             String artwork = trustedUrl(track.optString("artwork_url", ""));
             if (artwork != null) metadata.setArtworkUri(Uri.parse(artwork));
             return new MediaItem.Builder().setMediaId(id).setUri(Uri.parse(stream))
-                    .setMimeType(MimeTypes.AUDIO_MPEG)
                     .setMediaMetadata(metadata.build()).build();
         } catch (Exception error) {
             Log.w(TAG, "Invalid track in playback checkpoint", error);
