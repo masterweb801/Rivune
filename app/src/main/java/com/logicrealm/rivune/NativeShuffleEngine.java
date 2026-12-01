@@ -453,7 +453,7 @@ final class NativeShuffleEngine implements Player.Listener {
             String artwork = resolveTrustedUrl(track.optString("artwork_url", ""));
             if (artwork != null) builder.setArtworkUri(Uri.parse(artwork));
             return new MediaItem.Builder().setMediaId(id).setUri(Uri.parse(stream))
-                    .setMimeType(MimeTypes.AUDIO_MPEG)
+                    // The native stream response is authoritative; do not force MP3 sniffing.
                     .setMediaMetadata(builder.build()).build();
         } catch (Exception error) {
             Log.w(TAG, "Skipping invalid shuffle track", error);
