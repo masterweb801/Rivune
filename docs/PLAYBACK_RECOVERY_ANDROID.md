@@ -12,7 +12,7 @@ The checkpoint is refreshed after player events and every five seconds during pl
 
 ## Restore sequence
 1. NativePlaybackBridge connects to PlaybackService as soon as the bridge is constructed, before the WebView finishes loading.
-2. PlaybackService.onCreate() restores the checkpoint, rebuilds trusted Media3 items, seeks to the saved position, restores shuffle state, and resumes only when the saved play intent was active.
+2. PlaybackService.onCreate() restores the checkpoint, rebuilds trusted Media3 items, seeks to the saved position, and restores shuffle state without preparing or requesting audio. Restored sessions remain paused until an explicit Play command.
 3. The trusted page loads and calls setNativeMode(true).
 4. On webReady, Android does not replace a non-empty service queue with the page's old snapshot.
 5. Android publishes the current trackId, currentTrack, queue IDs, queue metadata, position, duration, play state, shuffle/repeat state, and volume through onNativeStateChanged.
@@ -45,3 +45,6 @@ The server play-event.php endpoint requires a valid numeric track ID, a unique 8
 8. Seek forward/backward, pause, buffer, and change tracks; confirm these actions do not manufacture 30 seconds of listened time.
 9. Test with a library larger than 120 tracks and verify Android metadata/queue memory remains bounded.
 10. Test offline startup and reconnect; confirm the service can restore its local checkpoint before the website becomes available.
+11. Launch with a saved previously-playing checkpoint; confirm no audio request or playback error occurs before the user presses Play.
+12. Press Play from the WebView and from the notification; confirm both explicitly prepare the restored item and start playback.
+13. Load the page after the MediaSession has already connected; confirm the next audio request uses the current WebView User-Agent and cookies.
