@@ -16,6 +16,7 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.Player;
+import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.session.MediaController;
 import androidx.media3.session.SessionToken;
 
@@ -87,12 +88,23 @@ final class NativePlaybackBridge {
                 details.append(": ").append(error.getMessage());
             }
             Throwable cause = error.getCause();
-            if (cause != null) {
-                details.append(" | Cause: ")
-                        .append(cause.getClass().getSimpleName());
-                if (cause.getMessage() != null) {
+            int depth = 0;
+            while (cause != null && depth++ < 8) {
+                details.append(" | ").append(cause.getClass().getSimpleName());
+                if (cause instanceof HttpDataSource.InvalidResponseCodeException) {
+                    HttpDataSource.InvalidResponseCodeException http =
+                            (HttpDataSource.InvalidResponseCodeException) cause;
+                    details.append(" HTTP ").append(http.responseCode);
+                    String contentType = http.headerFields == null ? null
+                            : firstHeader(http.headerFields, "Content-Type");
+                    String contentLength = http.headerFields == null ? null
+                            : firstHeader(http.headerFields, "Content-Length");
+                    if (contentType != null) details.append(" Content-Type=").append(contentType);
+                    if (contentLength != null) details.append(" Content-Length=").append(contentLength);
+                } else if (cause.getMessage() != null) {
                     details.append(": ").append(cause.getMessage());
                 }
+                cause = cause.getCause();
             }
             String message = details.toString();
             Log.e("RivunePlayback", message, error);
@@ -103,6 +115,16 @@ final class NativePlaybackBridge {
             ).show());
         }
     };
+
+    private String firstHeader(Map<String, List<String>> headers, String name) {
+        for (Map.Entry<String, List<String>> entry : headers.entrySet()) {
+            if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(name)
+                    && entry.getValue() != null && !entry.getValue().isEmpty()) {
+                return entry.getValue().get(0);
+            }
+        }
+        return null;
+    }
 
     private final Runnable progressRunnable = new Runnable() {
         @Override
