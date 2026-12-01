@@ -55,3 +55,6 @@ gradle clean assembleRelease
 8. Confirm no audio files are downloaded by the shuffle engine.
 9. Press Next before the first shuffle batch returns; confirm the request is held and exactly one next track starts when metadata arrives.
 10. Press Next repeatedly with a short queue; confirm each request advances one track, with no lost or double skips.
+11. Confirm the website forwards Next even if its reconstructed queue is temporarily empty.
+12. Confirm the Android notification exposes Next while the first shuffle batch is loading and that it uses the same native shuffle request path.
+13. Turn shuffle off and confirm the notification Next action advances the ordinary Media3 queue.
