@@ -666,6 +666,8 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (webView != null) webView.onResume();
+        // The page may have been frozen while backgrounded; resync it with the service.
+        if (playbackBridge != null) playbackBridge.onResume();
         showSavedMandatoryUpdate();
     }
 

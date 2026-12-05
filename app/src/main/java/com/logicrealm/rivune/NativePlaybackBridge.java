@@ -2,7 +2,7 @@ package com.logicrealm.rivune;
 
 import android.app.Activity;
 import android.content.ComponentName;
-import android.net.Uri;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -13,10 +13,10 @@ import android.webkit.WebView;
 
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
-import androidx.media3.common.MediaMetadata;
-import androidx.media3.common.MimeTypes;
+import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.session.MediaController;
+import androidx.media3.session.SessionCommand;
 import androidx.media3.session.SessionToken;
 
 import com.google.common.util.concurrent.ListenableFuture;
@@ -25,55 +25,89 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.net.URI;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Executor;
 
+/**
+ * Bridge between the RIVUNE web player (WebView) and the native Media3 service.
+ *
+ * Contract "rivune.playback" versions 1 and 2 are both accepted, so the app
+ * and the website can be released independently. Version 2 adds the handshake,
+ * delta track sync, queue "reason" semantics, repeat mode and native shuffle
+ * ownership. Native state is authoritative: the web UI only mirrors it.
+ *
+ * Everything except {@link #postMessage} runs on the main thread.
+ */
 final class NativePlaybackBridge {
+    private static final String TAG = "RivunePlayback";
     private static final String CONTRACT = "rivune.playback";
-    private static final int CONTRACT_VERSION = 1;
-    private static final String TRUSTED_HOST = "rivune.page.gd";
+    private static final int MIN_VERSION = 1;
+    private static final int MAX_VERSION = 2;
+
+    private static final int MAX_MESSAGE_CHARS = 2 * 1024 * 1024;
+    private static final int MAX_PENDING_MESSAGES = 100;
+    private static final int LIBRARY_LIMIT = 6000;
+    private static final int TRACK_WINDOW_BEFORE = 10;
+    private static final int TRACK_WINDOW_AFTER = 120;
+    private static final long PROGRESS_INTERVAL_MS = 750L;
+    private static final long PUBLISH_DEBOUNCE_MS = 60L;
+    private static final int MAX_AUTO_SKIPS = 3;
 
     private final Activity activity;
     private final WebView webView;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Executor mainExecutor = command -> mainHandler.post(command);
+    /** Track metadata supplied by the page; bounded, oldest entries evicted first. */
     private final Map<String, JSONObject> library = new LinkedHashMap<>();
+    /** Track IDs whose metadata was already delivered to the current page. */
+    private final Set<String> sentTrackIds = new HashSet<>();
     private final List<String> pendingMessages = new ArrayList<>();
 
     private MediaController controller;
     private ListenableFuture<MediaController> controllerFuture;
+
+    // Written on the main thread, read by postMessage on the WebView thread.
+    private volatile boolean trustedPage;
+    private volatile boolean released;
+
     private boolean pageReady;
     private boolean nativeModeEnabled;
-    private boolean released;
+    private int negotiatedVersion = MIN_VERSION;
+    private int nativeRepeatMode = Player.REPEAT_MODE_ALL;
+    /** Null until this bridge has asked for a change; then the service status decides. */
+    private Boolean shuffleIntent;
+    private int consecutiveErrors;
+    private boolean publishScheduled;
+    private boolean fullStatePending;
     private String lastSeekDiagnosticTrackId;
 
     private final Player.Listener playerListener = new Player.Listener() {
         @Override
         public void onEvents(Player player, Player.Events events) {
-            publishState();
+            boolean structural = events.containsAny(
+                    Player.EVENT_TIMELINE_CHANGED,
+                    Player.EVENT_MEDIA_ITEM_TRANSITION,
+                    Player.EVENT_REPEAT_MODE_CHANGED,
+                    Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED);
+            publishState(structural);
             scheduleProgressUpdate();
             diagnoseSeekbar(player);
         }
 
         @Override
-        public void onPlaybackStateChanged(int playbackState) {
-            String stateName;
-            switch (playbackState) {
-                case Player.STATE_IDLE: stateName = "IDLE"; break;
-                case Player.STATE_BUFFERING: stateName = "BUFFERING"; break;
-                case Player.STATE_READY: stateName = "READY"; break;
-                case Player.STATE_ENDED: stateName = "ENDED"; break;
-                default: stateName = "UNKNOWN"; break;
-            }
-            Log.i("RivunePlayback", "Media3 playback state: " + stateName);
+        public void onIsPlayingChanged(boolean isPlaying) {
+            if (isPlaying) consecutiveErrors = 0;
         }
 
         @Override
-        public void onPlayerError(androidx.media3.common.PlaybackException error) {
+        public void onPlayerError(PlaybackException error) {
             StringBuilder details = new StringBuilder()
                     .append(error.getErrorCodeName())
                     .append(" (")
@@ -84,19 +118,36 @@ final class NativePlaybackBridge {
             }
             Throwable cause = error.getCause();
             if (cause != null) {
-                details.append(" | Cause: ")
-                        .append(cause.getClass().getSimpleName());
+                details.append(" | Cause: ").append(cause.getClass().getSimpleName());
                 if (cause.getMessage() != null) {
                     details.append(": ").append(cause.getMessage());
                 }
             }
             String message = details.toString();
-            Log.e("RivunePlayback", message, error);
-            publishError(message);
+            Log.e(TAG, message, error);
+
+            String trackId = currentTrackId();
+            boolean willSkip = ++consecutiveErrors <= MAX_AUTO_SKIPS
+                    && controller != null && controller.hasNextMediaItem();
+            publishError(error.getErrorCodeName(), message, trackId, willSkip);
             activity.runOnUiThread(() -> Toast.makeText(
                     activity, "RIVUNE playback error: " + message,
                     Toast.LENGTH_LONG
             ).show());
+
+            if (willSkip) {
+                // A broken or deleted track must not stall the whole queue. The
+                // counter stops a network outage from skipping through everything.
+                mainHandler.postDelayed(() -> {
+                    if (released || controller == null) return;
+                    if (controller.getPlaybackState() == Player.STATE_IDLE
+                            && controller.hasNextMediaItem()) {
+                        controller.seekToNextMediaItem();
+                        controller.prepare();
+                        controller.play();
+                    }
+                }, 1200L);
+            }
         }
     };
 
@@ -104,11 +155,18 @@ final class NativePlaybackBridge {
         @Override
         public void run() {
             if (released || controller == null || !nativeModeEnabled) return;
-            publishState();
+            publishState(false);
             if (controller.isPlaying()) {
-                mainHandler.postDelayed(this, 750);
+                mainHandler.postDelayed(this, PROGRESS_INTERVAL_MS);
             }
         }
+    };
+
+    private final Runnable publishRunnable = () -> {
+        publishScheduled = false;
+        boolean full = fullStatePending;
+        fullStatePending = false;
+        dispatchState(full);
     };
 
     NativePlaybackBridge(Activity activity, WebView webView) {
@@ -116,31 +174,55 @@ final class NativePlaybackBridge {
         this.webView = webView;
     }
 
+    // ---- Entry point from JavaScript -----------------------------------------
+
     @JavascriptInterface
     public void postMessage(String message) {
-        if (message == null || message.length() > 512 * 1024 || released) return;
+        // Runs on a WebView-internal thread. Cheap checks only; the real work is
+        // posted to the main thread. Messages from a non-trusted page are dropped.
+        if (message == null || message.length() > MAX_MESSAGE_CHARS
+                || released || !trustedPage) {
+            return;
+        }
         mainHandler.post(() -> receiveMessage(message));
     }
 
+    // ---- Page lifecycle --------------------------------------------------------
+
     void onPageStarted(String url) {
         pageReady = false;
-        // A full navigation creates a fresh JavaScript context. Re-enable native
-        // ownership only after that trusted page has finished loading.
+        trustedPage = TrackMedia.isTrustedPage(url);
+        // A full navigation creates a fresh JavaScript context: handshake again,
+        // forget what the old page knew, and drop its undelivered messages.
         nativeModeEnabled = false;
+        negotiatedVersion = MIN_VERSION;
+        pendingMessages.clear();
+        sentTrackIds.clear();
     }
 
     void onPageFinished(String url) {
-        if (!isTrustedPage(url) || released) return;
+        if (released) return;
+        trustedPage = TrackMedia.isTrustedPage(url);
+        if (!trustedPage) return;
         pageReady = true;
+        PlaybackService.setWebRequestContext(
+                webView.getSettings().getUserAgentString(),
+                CookieManager.getInstance().getCookie(TrackMedia.BASE_URL));
         connectToPlaybackService();
         activateNativeModeIfReady();
     }
 
+    /** The WebView may have been frozen in the background; resync the page. */
+    void onResume() {
+        if (nativeModeEnabled) publishState(true);
+    }
+
     void release() {
         released = true;
+        trustedPage = false;
         pageReady = false;
         nativeModeEnabled = false;
-        mainHandler.removeCallbacks(progressRunnable);
+        mainHandler.removeCallbacksAndMessages(null);
         if (controller != null) {
             controller.removeListener(playerListener);
             controller.release();
@@ -151,14 +233,14 @@ final class NativePlaybackBridge {
             controllerFuture = null;
         }
         pendingMessages.clear();
+        sentTrackIds.clear();
+        library.clear();
     }
+
+    // ---- Service connection and handshake -------------------------------------------
 
     private void connectToPlaybackService() {
         if (controller != null || controllerFuture != null || released) return;
-
-        String userAgent = webView.getSettings().getUserAgentString();
-        String cookie = CookieManager.getInstance().getCookie("https://rivune.page.gd/");
-        PlaybackService.setWebRequestContext(userAgent, cookie);
 
         SessionToken token = new SessionToken(
                 activity,
@@ -179,7 +261,8 @@ final class NativePlaybackBridge {
                 activateNativeModeIfReady();
             } catch (Exception error) {
                 controllerFuture = null;
-                publishError("Could not connect to the native playback service");
+                publishError("SERVICE_UNAVAILABLE",
+                        "Could not connect to the native playback service", null, false);
             }
         }, mainExecutor);
     }
@@ -187,36 +270,66 @@ final class NativePlaybackBridge {
     private void activateNativeModeIfReady() {
         if (!pageReady || controller == null || nativeModeEnabled || released) return;
 
-        webView.evaluateJavascript(
-                "window.RivunePlayback && window.RivunePlayback.setNativeMode(true)",
-                value -> {
-                    if (released) return;
-                    nativeModeEnabled = "true".equals(value);
-                    if (!nativeModeEnabled) {
-                        // The deployed page may not yet include the bridge contract.
-                        // In that case leave its existing HTML audio player untouched.
-                        pendingMessages.clear();
-                        return;
-                    }
-                    List<String> messages = new ArrayList<>(pendingMessages);
-                    pendingMessages.clear();
-                    for (String message : messages) receiveMessage(message);
-                    publishState();
-                }
-        );
+        JSONObject info = new JSONObject();
+        try {
+            info.put("version", MAX_VERSION);
+            info.put("minVersion", MIN_VERSION);
+            JSONArray capabilities = new JSONArray();
+            capabilities.put("trackSync");
+            capabilities.put("queueDiff");
+            capabilities.put("repeatMode");
+            capabilities.put("nativeShuffle");
+            capabilities.put("bufferedPosition");
+            info.put("capabilities", capabilities);
+        } catch (JSONException ignored) {
+            // Constant keys; cannot fail.
+        }
+
+        evaluate("window.RivunePlayback && window.RivunePlayback.setNativeMode(true, "
+                + safeJson(info) + ")", value -> {
+            if (released) return;
+            nativeModeEnabled = "true".equals(value);
+            if (!nativeModeEnabled) {
+                // The deployed page may not include the bridge contract yet.
+                // Leave its existing HTML audio player untouched.
+                pendingMessages.clear();
+                return;
+            }
+            // The page's webReady/library messages are sent synchronously while
+            // setNativeMode runs, i.e. before this callback: replay them in order.
+            List<String> messages = new ArrayList<>(pendingMessages);
+            pendingMessages.clear();
+            for (String message : messages) receiveMessage(message);
+            applyDefaultRepeatMode();
+            publishState(true);
+        });
     }
+
+    /** First launch: the web UI defaults to "loop all". Keep an existing mode otherwise. */
+    private void applyDefaultRepeatMode() {
+        if (controller == null || isShuffleActive()) return;
+        if (controller.getRepeatMode() == Player.REPEAT_MODE_OFF) {
+            nativeRepeatMode = Player.REPEAT_MODE_ALL;
+            controller.setRepeatMode(nativeRepeatMode);
+        } else {
+            nativeRepeatMode = controller.getRepeatMode();
+        }
+    }
+
+    // ---- Inbound messages (web -> native) --------------------------------------------
 
     private void receiveMessage(String rawMessage) {
         if (released) return;
         if (controller == null || !nativeModeEnabled) {
-            if (pendingMessages.size() < 100) pendingMessages.add(rawMessage);
+            if (pendingMessages.size() < MAX_PENDING_MESSAGES) pendingMessages.add(rawMessage);
             return;
         }
 
         try {
             JSONObject envelope = new JSONObject(rawMessage);
+            int version = envelope.optInt("version", -1);
             if (!CONTRACT.equals(envelope.optString("contract"))
-                    || envelope.optInt("version", -1) != CONTRACT_VERSION) {
+                    || version < MIN_VERSION || version > MAX_VERSION) {
                 return;
             }
 
@@ -226,24 +339,35 @@ final class NativePlaybackBridge {
 
             switch (type) {
                 case "webReady":
-                    readLibrary(payload);
+                    negotiatedVersion = version;
+                    readTracks(payload);
+                    // After a page reload the native queue wins; only an empty
+                    // native queue adopts what the page already had.
                     if (controller.getMediaItemCount() == 0) {
-                        replaceQueueFromSnapshot(payload, false);
+                        List<MediaItem> items = buildQueue(payload.optJSONArray("queueTrackIds"));
+                        if (!items.isEmpty()) {
+                            controller.setMediaItems(items,
+                                    clampIndex(payload.optInt("currentIndex", 0), items.size()),
+                                    0L);
+                            controller.prepare();
+                        }
                     }
-                    publishState();
+                    publishState(true);
                     break;
                 case "libraryChanged":
-                    readLibrary(payload);
+                    readTracks(payload);
                     break;
                 case "queueChanged":
-                    readLibrary(payload);
-                    replaceQueueFromSnapshot(payload, controller.isPlaying());
-                    publishState();
+                    handleQueueChanged(payload);
                     break;
                 case "playTrack":
                     playTrack(payload);
                     break;
                 case "play":
+                    if (controller.getPlaybackState() == Player.STATE_IDLE
+                            && controller.getMediaItemCount() > 0) {
+                        controller.prepare(); // e.g. resuming after a playback error
+                    }
                     controller.play();
                     break;
                 case "pause":
@@ -253,62 +377,122 @@ final class NativePlaybackBridge {
                     controller.seekToNextMediaItem();
                     break;
                 case "previous":
-                    controller.seekToPreviousMediaItem();
+                    if (controller.hasPreviousMediaItem()) {
+                        controller.seekToPreviousMediaItem();
+                    } else {
+                        controller.seekTo(0L);
+                    }
                     break;
                 case "seek":
                     controller.seekTo(Math.max(0L, payload.optLong("positionMs", 0L)));
                     break;
                 case "setVolume":
-                    controller.setVolume(Math.max(0f, Math.min(1f,
-                            (float) payload.optDouble("volume", 1.0))));
-                    publishState();
+                    controller.setVolume(clamp01((float) payload.optDouble("volume", 1.0)));
+                    publishState(false);
+                    break;
+                case "repeatModeChanged":
+                    applyRepeatMode(payload.optString("mode", "loop-all"));
+                    publishState(true);
                     break;
                 case "shuffleChanged":
-                    controller.setShuffleModeEnabled(payload.optBoolean("enabled", false));
-                    publishState();
+                    // Never use Media3's built-in shuffle order: the website's
+                    // cursor shuffle is the only shuffle. Leaving shuffle stops it.
+                    controller.setShuffleModeEnabled(false);
+                    if (!payload.optBoolean("enabled", false)) stopShuffleSession();
+                    publishState(true);
                     break;
                 default:
-                    // Forward-compatible: ignore message types not defined by this contract.
+                    // Forward compatible: ignore message types this version does not know.
                     break;
             }
         } catch (JSONException | IllegalArgumentException error) {
-            publishError("RIVUNE sent an invalid playback message");
+            publishError("INVALID_MESSAGE", "RIVUNE sent an invalid playback message", null, true);
         }
     }
 
-    private void readLibrary(JSONObject payload) throws JSONException {
-        JSONArray tracks = payload.optJSONArray("tracks");
-        if (tracks == null) return;
-        for (int i = 0; i < tracks.length(); i++) {
-            JSONObject track = tracks.optJSONObject(i);
-            if (track == null) continue;
-            String id = trackId(track);
-            if (id != null) library.put(id, track);
+    private void handleQueueChanged(JSONObject payload) {
+        readTracks(payload);
+        // v1 pages send no reason; treat them as an explicit user change.
+        String reason = payload.optString("reason", "user");
+        JSONArray ids = payload.optJSONArray("queueTrackIds");
+        JSONObject session = payload.optJSONObject("shuffleSession");
+        boolean wantsShuffle = session != null && session.optBoolean("enabled", false);
+
+        if (payload.has("volume")) {
+            controller.setVolume(clamp01((float) payload.optDouble("volume", controller.getVolume())));
         }
+
+        if ("reconnect".equals(reason)) {
+            // A fresh/reloaded page describes ITS state, not ours. Never let it
+            // replace a queue the service already owns.
+            if (controller.getMediaItemCount() == 0 && ids != null) {
+                List<MediaItem> items = buildQueue(ids);
+                if (!items.isEmpty()) {
+                    controller.setMediaItems(items,
+                            clampIndex(payload.optInt("currentIndex", 0), items.size()), 0L);
+                    controller.prepare();
+                }
+            }
+        } else if (isShuffleActive()) {
+            // The service owns the shuffle queue and cursor. Ignore web snapshots.
+            Log.d(TAG, "Ignoring queueChanged(" + reason + ") while native shuffle is active");
+        } else if (wantsShuffle) {
+            // Entering shuffle from the current track: the queue becomes just that
+            // track (uninterrupted) and the service fetches everything after it.
+            MediaItem current = controller.getCurrentMediaItem();
+            List<MediaItem> seed = new ArrayList<>();
+            if (current != null) {
+                seed.add(current);
+            } else {
+                List<MediaItem> items = buildQueue(ids);
+                if (!items.isEmpty()) seed.add(items.get(0));
+            }
+            if (!seed.isEmpty()) {
+                syncQueue(seed, 0);
+                applyRepeatMode("shuffle");
+                startShuffleSession(session, seed.get(0).mediaId);
+            }
+        } else {
+            if ("user".equals(reason) && payload.has("repeatMode")) {
+                applyRepeatMode(payload.optString("repeatMode", "loop-all"));
+            }
+            List<MediaItem> desired = buildQueue(ids);
+            if (!desired.isEmpty()) {
+                if ("library".equals(reason)) {
+                    appendMissing(desired); // library growth never removes or reorders
+                } else {
+                    syncQueue(desired, payload.optInt("currentIndex", 0));
+                }
+            }
+        }
+        publishState(true);
     }
 
-    private void playTrack(JSONObject payload) throws JSONException {
+    private void playTrack(JSONObject payload) {
         JSONObject selectedTrack = payload.optJSONObject("track");
-        if (selectedTrack == null) return;
-
-        String selectedId = trackId(selectedTrack);
+        String selectedId = TrackMedia.id(selectedTrack);
         if (selectedId == null) return;
-        library.put(selectedId, selectedTrack);
+        remember(selectedId, selectedTrack);
+        readTracks(payload);
 
-        JSONArray queueIds = payload.optJSONArray("queueTrackIds");
-        List<MediaItem> items = buildQueue(queueIds);
-        MediaItem selectedItem = buildMediaItem(selectedTrack);
+        MediaItem selectedItem = toMediaItem(selectedTrack);
         if (selectedItem == null) {
-            publishError("Android could not create a playable audio URL for this track");
+            publishError("INVALID_STREAM_URL",
+                    "Android could not create a playable audio URL for this track",
+                    selectedId, false);
             return;
         }
-        int index = payload.optInt("currentIndex", 0);
 
+        JSONObject session = payload.optJSONObject("shuffleSession");
+        boolean shuffle = session != null && session.optBoolean("enabled", false);
+
+        List<MediaItem> items = buildQueue(payload.optJSONArray("queueTrackIds"));
+        int index = payload.optInt("currentIndex", 0);
         if (items.isEmpty()) {
             items.add(selectedItem);
             index = 0;
         } else {
-            int selectedIndex = findMediaItem(items, selectedId);
+            int selectedIndex = indexOfId(items, selectedId);
             if (selectedIndex < 0) {
                 items.add(selectedItem);
                 selectedIndex = items.size() - 1;
@@ -319,144 +503,322 @@ final class NativePlaybackBridge {
             }
         }
 
+        if (payload.has("repeatMode") && !shuffle) {
+            applyRepeatMode(payload.optString("repeatMode", "loop-all"));
+        }
+        controller.setShuffleModeEnabled(false);
         controller.setMediaItems(items, index, 0L);
+        consecutiveErrors = 0;
+        if (shuffle) {
+            applyRepeatMode("shuffle");
+        } else {
+            stopShuffleSession();
+            controller.setRepeatMode(nativeRepeatMode);
+        }
         controller.prepare();
         controller.play();
-        publishState();
+        // Ordered after setMediaItems on the same controller, so the service sees
+        // the new queue before it starts fetching.
+        if (shuffle) startShuffleSession(session, selectedId);
+        publishState(true);
     }
 
-    private void replaceQueueFromSnapshot(JSONObject payload, boolean resume) {
-        JSONArray queueIds = payload.optJSONArray("queueTrackIds");
-        if (queueIds == null) return;
+    // ---- Repeat and shuffle ----------------------------------------------------------
 
-        String currentId = controller.getCurrentMediaItem() == null
-                ? null : controller.getCurrentMediaItem().mediaId;
-        long position = controller.getCurrentPosition();
-        List<MediaItem> items = buildQueue(queueIds);
-        if (items.isEmpty()) return;
-
-        int index = currentId == null ? payload.optInt("currentIndex", 0)
-                : findMediaItem(items, currentId);
-        if (index < 0 || index >= items.size()) {
-            index = Math.max(0, Math.min(items.size() - 1,
-                    payload.optInt("currentIndex", 0)));
+    private void applyRepeatMode(String mode) {
+        if ("shuffle".equals(mode)) {
+            controller.setRepeatMode(Player.REPEAT_MODE_OFF);
+            return;
         }
+        nativeRepeatMode = "loop-one".equals(mode)
+                ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_ALL;
+        controller.setShuffleModeEnabled(false);
+        stopShuffleSession();
+        controller.setRepeatMode(nativeRepeatMode);
+    }
 
-        controller.setMediaItems(items, index, position);
-        controller.setShuffleModeEnabled(payload.optBoolean(
-                "shuffleEnabled", controller.getShuffleModeEnabled()));
-        if (payload.has("volume")) {
-            controller.setVolume(Math.max(0f, Math.min(1f,
-                    (float) payload.optDouble("volume", controller.getVolume()))));
+    private boolean isShuffleActive() {
+        if (shuffleIntent != null) return shuffleIntent;
+        return ShuffleCoordinator.status().enabled;
+    }
+
+    private void startShuffleSession(JSONObject session, String fallbackId) {
+        long fallback = 0L;
+        try {
+            fallback = Long.parseLong(fallbackId);
+        } catch (NumberFormatException ignored) {
+            // Non-numeric IDs cannot be used with the cursor API.
         }
-        controller.prepare();
-        if (resume) controller.play();
+        long startId = session == null ? fallback : session.optLong("start_id", fallback);
+        if (startId <= 0L) startId = fallback;
+        if (startId <= 0L) {
+            publishError("SHUFFLE_UNAVAILABLE", "Shuffle needs a numeric track id", fallbackId, false);
+            return;
+        }
+        long cursor = session == null ? startId : session.optLong("cursor", startId);
+        boolean wrapped = session != null && session.optBoolean("wrapped", false);
+
+        Bundle args = new Bundle();
+        args.putLong(ShuffleCoordinator.ARG_START_ID, startId);
+        args.putLong(ShuffleCoordinator.ARG_CURSOR, cursor > 0L ? cursor : startId);
+        args.putBoolean(ShuffleCoordinator.ARG_WRAPPED, wrapped);
+        controller.sendCustomCommand(
+                new SessionCommand(ShuffleCoordinator.CMD_START, Bundle.EMPTY), args);
+        shuffleIntent = Boolean.TRUE;
+    }
+
+    private void stopShuffleSession() {
+        if (controller == null || !isShuffleActive()) return;
+        controller.sendCustomCommand(
+                new SessionCommand(ShuffleCoordinator.CMD_STOP, Bundle.EMPTY), Bundle.EMPTY);
+        shuffleIntent = Boolean.FALSE;
+    }
+
+    // ---- Queue handling ---------------------------------------------------------------
+
+    /**
+     * Makes the player's queue equal to {@code desired} without re-preparing the
+     * item that is playing: items around it are removed/added instead of
+     * replacing the whole playlist, so audio does not glitch.
+     */
+    private void syncQueue(List<MediaItem> desired, int fallbackIndex) {
+        List<String> have = queueIds();
+        List<String> want = new ArrayList<>();
+        for (MediaItem item : desired) want.add(item.mediaId);
+        if (have.equals(want)) return;
+
+        int count = controller.getMediaItemCount();
+        int currentIndex = controller.getCurrentMediaItemIndex();
+        MediaItem current = controller.getCurrentMediaItem();
+        int keep = current == null ? -1 : want.indexOf(current.mediaId);
+
+        if (keep >= 0 && currentIndex >= 0 && currentIndex < count) {
+            if (currentIndex + 1 < count) controller.removeMediaItems(currentIndex + 1, count);
+            if (currentIndex > 0) controller.removeMediaItems(0, currentIndex);
+            if (keep > 0) controller.addMediaItems(0, new ArrayList<>(desired.subList(0, keep)));
+            if (keep + 1 < desired.size()) {
+                controller.addMediaItems(new ArrayList<>(desired.subList(keep + 1, desired.size())));
+            }
+        } else {
+            controller.setMediaItems(desired, clampIndex(fallbackIndex, desired.size()), C.TIME_UNSET);
+            if (controller.getPlaybackState() == Player.STATE_IDLE) controller.prepare();
+        }
+    }
+
+    private void appendMissing(List<MediaItem> desired) {
+        Set<String> present = new HashSet<>(queueIds());
+        List<MediaItem> additions = new ArrayList<>();
+        for (MediaItem item : desired) {
+            if (present.add(item.mediaId)) additions.add(item);
+        }
+        if (!additions.isEmpty()) controller.addMediaItems(additions);
+    }
+
+    private List<String> queueIds() {
+        List<String> ids = new ArrayList<>();
+        for (int i = 0; i < controller.getMediaItemCount(); i++) {
+            ids.add(controller.getMediaItemAt(i).mediaId);
+        }
+        return ids;
     }
 
     private List<MediaItem> buildQueue(JSONArray queueIds) {
         List<MediaItem> items = new ArrayList<>();
         if (queueIds == null) return items;
 
+        Map<String, MediaItem> inPlayer = new HashMap<>();
+        for (int i = 0; i < controller.getMediaItemCount(); i++) {
+            MediaItem item = controller.getMediaItemAt(i);
+            inPlayer.put(item.mediaId, item);
+        }
         for (int i = 0; i < queueIds.length(); i++) {
             String id = queueIds.optString(i, "");
-            JSONObject track = library.get(id);
-            if (track == null) continue;
-            MediaItem item = buildMediaItem(track);
+            if (id.isEmpty()) continue;
+            MediaItem item = toMediaItem(library.get(id));
+            if (item == null) item = inPlayer.get(id);
             if (item != null) items.add(item);
         }
         return items;
     }
 
-    private MediaItem buildMediaItem(JSONObject track) {
+    private MediaItem toMediaItem(JSONObject track) {
+        if (track == null) return null;
         try {
-            String id = trackId(track);
-            String rawStreamUrl = track.optString("stream_url",
-                    track.optString("streamUrl", ""));
-            String streamUrl = resolveTrustedStreamUrl(rawStreamUrl);
-            if (id == null || streamUrl == null) {
-                Log.e("RivunePlayback", "Rejected stream URL. Track ID valid: "
-                        + (id != null) + ", URL present: "
-                        + (rawStreamUrl != null && !rawStreamUrl.trim().isEmpty())
-                        + ", page: " + webView.getUrl());
-                return null;
+            MediaItem item = TrackMedia.toMediaItem(track, webView.getUrl());
+            if (item == null) {
+                Log.e(TAG, "Rejected track " + TrackMedia.id(track) + " (invalid id or stream URL)");
             }
-
-            MediaMetadata metadata = new MediaMetadata.Builder()
-                    .setTitle(track.optString("title", "RIVUNE track"))
-                    .setArtist(track.optString("artist", ""))
-                    .setAlbumTitle(track.optString("album", ""))
-                    .build();
-
-            return new MediaItem.Builder()
-                    .setMediaId(id)
-                    .setUri(Uri.parse(streamUrl))
-                    // RIVUNE's library is MP3; stream.php uses a dynamic URL with no file extension.
-                    .setMimeType(MimeTypes.AUDIO_MPEG)
-                    .setMediaMetadata(metadata)
-                    .build();
+            return item;
         } catch (RuntimeException error) {
-            Log.e("RivunePlayback", "Could not build Media3 media item", error);
+            Log.e(TAG, "Could not build Media3 media item", error);
             return null;
         }
     }
 
-    private String resolveTrustedStreamUrl(String rawUrl) {
-        if (rawUrl == null || rawUrl.trim().isEmpty()) return null;
-        try {
-            String currentPage = webView.getUrl();
-            if (!isTrustedPage(currentPage)) return null;
-            URI base = new URI(currentPage);
-            URI resolved = base.resolve(new URI(rawUrl.trim())).normalize();
-            if (!"https".equalsIgnoreCase(resolved.getScheme())
-                    || !TRUSTED_HOST.equalsIgnoreCase(resolved.getHost())
-                    || resolved.getUserInfo() != null
-                    || (resolved.getPort() != -1 && resolved.getPort() != 443)
-                    || resolved.getPath() == null
-                    || !resolved.getPath().startsWith("/")) {
-                return null;
-            }
-            return resolved.toASCIIString();
-        } catch (Exception error) {
-            return null;
+    private void readTracks(JSONObject payload) {
+        JSONArray tracks = payload.optJSONArray("tracks");
+        if (tracks == null) return;
+        for (int i = 0; i < tracks.length(); i++) {
+            JSONObject track = tracks.optJSONObject(i);
+            String id = TrackMedia.id(track);
+            if (id != null) remember(id, track);
         }
     }
 
-    private boolean isTrustedPage(String url) {
-        if (url == null) return false;
-        try {
-            URI uri = new URI(url);
-            return "https".equalsIgnoreCase(uri.getScheme())
-                    && TRUSTED_HOST.equalsIgnoreCase(uri.getHost())
-                    && uri.getUserInfo() == null
-                    && (uri.getPort() == -1 || uri.getPort() == 443);
-        } catch (Exception error) {
-            return false;
+    private void remember(String id, JSONObject track) {
+        library.remove(id);
+        library.put(id, track);
+        Iterator<String> oldest = library.keySet().iterator();
+        while (library.size() > LIBRARY_LIMIT && oldest.hasNext()) {
+            oldest.next();
+            oldest.remove();
         }
     }
 
-    private String trackId(JSONObject track) {
-        Object value = track.opt("id");
-        if (value == null || value == JSONObject.NULL) return null;
-        String id = String.valueOf(value);
-        return id.matches("[A-Za-z0-9_-]{1,128}") ? id : null;
-    }
-
-    private Object jsonTrackId(String id) {
-        if (id != null && id.matches("[0-9]{1,18}")) {
-            try {
-                return Long.parseLong(id);
-            } catch (NumberFormatException ignored) {
-                // Fall through and preserve the identifier as a string.
-            }
-        }
-        return id;
-    }
-
-    private int findMediaItem(List<MediaItem> items, String id) {
+    private int indexOfId(List<MediaItem> items, String id) {
         for (int i = 0; i < items.size(); i++) {
             if (id.equals(items.get(i).mediaId)) return i;
         }
         return -1;
+    }
+
+    private static int clampIndex(int index, int size) {
+        return Math.max(0, Math.min(Math.max(0, size - 1), index));
+    }
+
+    private static float clamp01(float value) {
+        if (Float.isNaN(value)) return 1f;
+        return Math.max(0f, Math.min(1f, value));
+    }
+
+    // ---- Outbound state (native -> web) ------------------------------------------------
+
+    private void publishState(boolean full) {
+        if (released) return;
+        if (full) fullStatePending = true;
+        if (publishScheduled) return;
+        publishScheduled = true;
+        mainHandler.postDelayed(publishRunnable, PUBLISH_DEBOUNCE_MS);
+    }
+
+    private void scheduleProgressUpdate() {
+        mainHandler.removeCallbacks(progressRunnable);
+        if (controller != null && controller.isPlaying() && nativeModeEnabled) {
+            mainHandler.postDelayed(progressRunnable, PROGRESS_INTERVAL_MS);
+        }
+    }
+
+    /**
+     * Light updates (progress ticks, play/pause) omit the queue; full updates
+     * carry queue IDs plus metadata for tracks this page has not received yet,
+     * so the page can always render what the service is playing.
+     */
+    private void dispatchState(boolean full) {
+        if (controller == null || !pageReady || !nativeModeEnabled || released) return;
+        try {
+            int playbackState = controller.getPlaybackState();
+            boolean wantsToPlay = controller.getPlayWhenReady()
+                    && (playbackState == Player.STATE_READY
+                    || playbackState == Player.STATE_BUFFERING);
+            long duration = controller.getDuration();
+            if (duration == C.TIME_UNSET || duration < 0) duration = 0;
+            long buffered = controller.getBufferedPosition();
+            if (buffered == C.TIME_UNSET || buffered < 0) buffered = 0;
+
+            boolean shuffle = isShuffleActive();
+            JSONObject state = new JSONObject();
+            String trackId = currentTrackId();
+            state.put("trackId", trackId == null ? JSONObject.NULL : TrackMedia.jsonId(trackId));
+            state.put("currentIndex", controller.getCurrentMediaItemIndex());
+            state.put("isPlaying", wantsToPlay);
+            state.put("playbackState", playbackStateName(playbackState));
+            state.put("positionMs", Math.max(0L, controller.getCurrentPosition()));
+            state.put("durationMs", duration);
+            state.put("bufferedPositionMs", buffered);
+            state.put("volume", controller.getVolume());
+            state.put("shuffleEnabled", shuffle);
+            state.put("repeatMode", shuffle ? "shuffle"
+                    : (controller.getRepeatMode() == Player.REPEAT_MODE_ONE ? "loop-one" : "loop-all"));
+            state.put("bridgeVersion", negotiatedVersion);
+
+            ShuffleCoordinator.Status status = ShuffleCoordinator.status();
+            if (shuffle && status.enabled) {
+                JSONObject session = new JSONObject();
+                session.put("enabled", true);
+                session.put("start_id", status.startId);
+                session.put("cursor", status.cursor);
+                session.put("wrapped", status.wrapped);
+                state.put("shuffleSession", session);
+            }
+
+            if (full) {
+                JSONArray queueIds = new JSONArray();
+                int count = controller.getMediaItemCount();
+                for (int i = 0; i < count; i++) {
+                    queueIds.put(TrackMedia.jsonId(controller.getMediaItemAt(i).mediaId));
+                }
+                state.put("queueTrackIds", queueIds);
+
+                JSONArray tracks = new JSONArray();
+                int index = Math.max(0, controller.getCurrentMediaItemIndex());
+                int from = Math.max(0, index - TRACK_WINDOW_BEFORE);
+                int to = Math.min(count, index + TRACK_WINDOW_AFTER);
+                for (int i = from; i < to; i++) {
+                    MediaItem item = controller.getMediaItemAt(i);
+                    if (sentTrackIds.add(item.mediaId)) tracks.put(TrackMedia.toJson(item));
+                }
+                if (tracks.length() > 0) state.put("tracks", tracks);
+            }
+
+            evaluate("window.RivunePlayback && window.RivunePlayback.onNativeStateChanged("
+                    + safeJson(state) + ")", null);
+        } catch (Exception ignored) {
+            // A stale page or malformed transient state must not interrupt audio playback.
+        }
+    }
+
+    private void publishError(String code, String message, String trackId, boolean recoverable) {
+        if (!pageReady || released) return;
+        try {
+            JSONObject error = new JSONObject();
+            error.put("code", code == null ? "PLAYBACK_ERROR" : code);
+            error.put("message", message == null ? "Playback error" : message);
+            error.put("trackId", trackId == null ? JSONObject.NULL : TrackMedia.jsonId(trackId));
+            error.put("recoverable", recoverable);
+            evaluate("window.RivunePlayback && window.RivunePlayback.onNativeError("
+                    + safeJson(error) + ")", null);
+        } catch (JSONException ignored) {
+            // Nothing sensible to do if the error object cannot be serialized.
+        }
+    }
+
+    private void evaluate(String script, android.webkit.ValueCallback<String> callback) {
+        if (released) return;
+        try {
+            webView.evaluateJavascript(script, callback);
+        } catch (RuntimeException error) {
+            Log.w(TAG, "WebView is no longer available", error);
+        }
+    }
+
+    /** JSON is valid JavaScript, except that U+2028/U+2029 need escaping in old engines. */
+    private static String safeJson(JSONObject object) {
+        return object.toString().replace("\u2028", "\\u2028").replace("\u2029", "\\u2029");
+    }
+
+    private String currentTrackId() {
+        if (controller == null) return null;
+        MediaItem item = controller.getCurrentMediaItem();
+        return item == null ? null : item.mediaId;
+    }
+
+    private static String playbackStateName(int state) {
+        switch (state) {
+            case Player.STATE_BUFFERING: return "buffering";
+            case Player.STATE_READY: return "ready";
+            case Player.STATE_ENDED: return "ended";
+            default: return "idle";
+        }
     }
 
     private void diagnoseSeekbar(Player player) {
@@ -474,65 +836,8 @@ final class NativePlaybackBridge {
         boolean seekable = player.isCurrentMediaItemSeekable();
         if (knownDuration && seekable) return;
 
-        String reason = !knownDuration && !seekable
-                ? "duration unavailable and stream not seekable"
-                : (!knownDuration ? "duration unavailable" : "stream not seekable");
-        Log.w("RivunePlayback", "Track " + id + " has no notification seek bar: " + reason);
-        activity.runOnUiThread(() -> Toast.makeText(
-                activity,
-                "RIVUNE: This track has no seek bar (" + reason + ")",
-                Toast.LENGTH_LONG
-        ).show());
-    }
-
-    private void scheduleProgressUpdate() {
-        mainHandler.removeCallbacks(progressRunnable);
-        if (controller != null && controller.isPlaying() && nativeModeEnabled) {
-            mainHandler.postDelayed(progressRunnable, 750);
-        }
-    }
-
-    private void publishState() {
-        if (controller == null || !pageReady || !nativeModeEnabled || released) return;
-        try {
-            JSONArray queueIds = new JSONArray();
-            for (int i = 0; i < controller.getMediaItemCount(); i++) {
-                String id = controller.getMediaItemAt(i).mediaId;
-                queueIds.put(jsonTrackId(id));
-            }
-
-            String trackId = controller.getCurrentMediaItem() == null
-                    ? null : controller.getCurrentMediaItem().mediaId;
-            long duration = controller.getDuration();
-            if (duration == C.TIME_UNSET || duration < 0) duration = 0;
-
-            JSONObject state = new JSONObject();
-            state.put("trackId", trackId == null ? JSONObject.NULL : jsonTrackId(trackId));
-            state.put("queueTrackIds", queueIds);
-            state.put("currentIndex", controller.getCurrentMediaItemIndex());
-            state.put("isPlaying", controller.isPlaying());
-            state.put("positionMs", Math.max(0L, controller.getCurrentPosition()));
-            state.put("durationMs", duration);
-            state.put("shuffleEnabled", controller.getShuffleModeEnabled());
-            state.put("volume", controller.getVolume());
-
-            webView.post(() -> webView.evaluateJavascript(
-                    "window.RivunePlayback && window.RivunePlayback.onNativeStateChanged("
-                            + state.toString() + ")",
-                    null
-            ));
-        } catch (Exception ignored) {
-            // A stale page or malformed transient state must not interrupt audio playback.
-        }
-    }
-
-    private void publishError(String message) {
-        if (!pageReady || released) return;
-        String safeMessage = JSONObject.quote(message == null ? "Playback error" : message);
-        webView.post(() -> webView.evaluateJavascript(
-                "window.RivunePlayback && window.RivunePlayback.onNativeError("
-                        + safeMessage + ")",
-                null
-        ));
+        // Diagnostic only: a toast on every such track is noise for listeners.
+        Log.w(TAG, "Track " + id + " has no notification seek bar: "
+                + (!knownDuration ? "duration unavailable" : "stream not seekable"));
     }
 }
