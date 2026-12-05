@@ -5,11 +5,13 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.os.Build;
+import android.os.Bundle;
 import android.content.Intent;
-import android.webkit.CookieManager;
 
+import androidx.media3.datasource.DataSpec;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.datasource.ResolvingDataSource;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 
 import java.util.HashMap;
@@ -20,6 +22,12 @@ import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.session.DefaultMediaNotificationProvider;
 import androidx.media3.session.MediaSession;
 import androidx.media3.session.MediaSessionService;
+import androidx.media3.session.SessionCommand;
+import androidx.media3.session.SessionCommands;
+import androidx.media3.session.SessionResult;
+
+import com.google.common.util.concurrent.Futures;
+import com.google.common.util.concurrent.ListenableFuture;
 
 public final class PlaybackService extends MediaSessionService {
     private static final String PLAYBACK_CHANNEL_ID = "rivune_media_playback_v3";
@@ -27,13 +35,23 @@ public final class PlaybackService extends MediaSessionService {
     private static volatile String webUserAgent;
     private static volatile String webCookie;
 
+    /** Called by the bridge on every trusted page load so cookies never go stale. */
     static void setWebRequestContext(String userAgent, String cookie) {
         webUserAgent = userAgent;
         webCookie = cookie;
     }
 
+    static String webUserAgent() {
+        return webUserAgent;
+    }
+
+    static String webCookie() {
+        return webCookie;
+    }
+
     private ExoPlayer player;
     private MediaSession mediaSession;
+    private ShuffleCoordinator shuffle;
 
     @Override
     public void onCreate() {
@@ -65,11 +83,8 @@ public final class PlaybackService extends MediaSessionService {
         );
 
         Map<String, String> requestHeaders = new HashMap<>();
-        requestHeaders.put("Referer", "https://rivune.page.gd/");
-        requestHeaders.put("Origin", "https://rivune.page.gd");
-        if (webCookie != null && !webCookie.trim().isEmpty()) {
-            requestHeaders.put("Cookie", webCookie);
-        }
+        requestHeaders.put("Referer", TrackMedia.BASE_URL);
+        requestHeaders.put("Origin", "https://" + TrackMedia.TRUSTED_HOST);
 
         DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
                 .setUserAgent(webUserAgent == null || webUserAgent.trim().isEmpty()
@@ -77,13 +92,32 @@ public final class PlaybackService extends MediaSessionService {
                                 + "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
                         : webUserAgent)
                 .setDefaultRequestProperties(requestHeaders);
+        // The cookie is attached per request (not once at service creation), so
+        // a long-lived service keeps working after the WebView refreshes it.
+        ResolvingDataSource.Factory cookieFactory = new ResolvingDataSource.Factory(
+                httpFactory,
+                (DataSpec dataSpec) -> {
+                    String cookie = webCookie;
+                    String host = dataSpec.uri.getHost();
+                    if (cookie == null || cookie.trim().isEmpty()
+                            || !TrackMedia.TRUSTED_HOST.equalsIgnoreCase(host)) {
+                        return dataSpec;
+                    }
+                    Map<String, String> headers = new HashMap<>();
+                    headers.put("Cookie", cookie);
+                    return dataSpec.withAdditionalHeaders(headers);
+                });
         DefaultDataSource.Factory dataSourceFactory =
-                new DefaultDataSource.Factory(this, httpFactory);
+                new DefaultDataSource.Factory(this, cookieFactory);
         player = new ExoPlayer.Builder(this)
                 .setMediaSourceFactory(new DefaultMediaSourceFactory(dataSourceFactory))
                 .build();
         // Media3 manages audio focus and interruption behaviour for the player.
         player.setAudioAttributes(AudioAttributes.DEFAULT, true);
+
+        shuffle = new ShuffleCoordinator(player);
+        player.addListener(shuffle);
+
         PendingIntent sessionActivity = PendingIntent.getActivity(
                 this,
                 0,
@@ -93,12 +127,56 @@ public final class PlaybackService extends MediaSessionService {
         mediaSession = new MediaSession.Builder(this, player)
                 .setId("rivune-playback")
                 .setSessionActivity(sessionActivity)
+                .setCallback(new BridgeSessionCallback())
                 .build();
     }
 
     @Override
     public MediaSession onGetSession(MediaSession.ControllerInfo controllerInfo) {
         return mediaSession;
+    }
+
+    /**
+     * Lets the Activity-side bridge configure the service-owned shuffle through
+     * ordinary session commands. They are delivered in order with the bridge's
+     * other player commands, so "set queue, then start shuffle" cannot race.
+     */
+    private final class BridgeSessionCallback implements MediaSession.Callback {
+        @Override
+        public MediaSession.ConnectionResult onConnect(
+                MediaSession session, MediaSession.ControllerInfo controller) {
+            SessionCommands commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+                    .buildUpon()
+                    .add(new SessionCommand(ShuffleCoordinator.CMD_START, Bundle.EMPTY))
+                    .add(new SessionCommand(ShuffleCoordinator.CMD_STOP, Bundle.EMPTY))
+                    .build();
+            return new MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                    .setAvailableSessionCommands(commands)
+                    .build();
+        }
+
+        @Override
+        public ListenableFuture<SessionResult> onCustomCommand(
+                MediaSession session,
+                MediaSession.ControllerInfo controller,
+                SessionCommand customCommand,
+                Bundle args) {
+            if (shuffle != null) {
+                if (ShuffleCoordinator.CMD_START.equals(customCommand.customAction)) {
+                    shuffle.start(
+                            args.getLong(ShuffleCoordinator.ARG_START_ID, 0L),
+                            args.getLong(ShuffleCoordinator.ARG_CURSOR, 0L),
+                            args.getBoolean(ShuffleCoordinator.ARG_WRAPPED, false));
+                    return Futures.immediateFuture(new SessionResult(SessionResult.RESULT_SUCCESS));
+                }
+                if (ShuffleCoordinator.CMD_STOP.equals(customCommand.customAction)) {
+                    shuffle.stop();
+                    return Futures.immediateFuture(new SessionResult(SessionResult.RESULT_SUCCESS));
+                }
+            }
+            return Futures.immediateFuture(
+                    new SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED));
+        }
     }
 
     /**
@@ -114,6 +192,9 @@ public final class PlaybackService extends MediaSessionService {
     }
 
     private void stopPlaybackImmediately() {
+        if (shuffle != null) {
+            shuffle.stop();
+        }
         if (player != null) {
             player.pause();
             player.stop();
@@ -125,6 +206,11 @@ public final class PlaybackService extends MediaSessionService {
     @Override
     public void onDestroy() {
         stopPlaybackImmediately();
+        if (shuffle != null) {
+            if (player != null) player.removeListener(shuffle);
+            shuffle.release();
+            shuffle = null;
+        }
         if (mediaSession != null) {
             mediaSession.release();
             mediaSession = null;
