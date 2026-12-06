@@ -8,6 +8,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.content.Intent;
 
+import androidx.media3.datasource.DataSourceBitmapLoader;
 import androidx.media3.datasource.DataSpec;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
@@ -19,7 +20,6 @@ import java.util.Map;
 
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.exoplayer.ExoPlayer;
-import androidx.media3.session.DataSourceBitmapLoader;
 import androidx.media3.session.DefaultMediaNotificationProvider;
 import androidx.media3.session.MediaSession;
 import androidx.media3.session.MediaSessionService;
