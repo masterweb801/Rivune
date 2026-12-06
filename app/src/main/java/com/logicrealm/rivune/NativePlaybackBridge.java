@@ -84,6 +84,8 @@ final class NativePlaybackBridge {
     /** Null until this bridge has asked for a change; then the service status decides. */
     private Boolean shuffleIntent;
     private int consecutiveErrors;
+    /** Track that already got one same-track retry after a load error. */
+    private String retriedTrackId;
     private boolean publishScheduled;
     private boolean fullStatePending;
     private String lastSeekDiagnosticTrackId;
@@ -103,7 +105,10 @@ final class NativePlaybackBridge {
 
         @Override
         public void onIsPlayingChanged(boolean isPlaying) {
-            if (isPlaying) consecutiveErrors = 0;
+            if (isPlaying) {
+                consecutiveErrors = 0;
+                retriedTrackId = null;
+            }
         }
 
         @Override
@@ -127,6 +132,25 @@ final class NativePlaybackBridge {
             Log.e(TAG, message, error);
 
             String trackId = currentTrackId();
+
+            // A track that merely failed to start (slow first byte, expired
+            // session cookie, host hiccup) is retried once with a fresh cookie
+            // before the queue moves on.
+            if (trackId != null && !trackId.equals(retriedTrackId) && controller != null) {
+                retriedTrackId = trackId;
+                activity.runOnUiThread(() -> PlaybackService.setWebRequestContext(
+                        webView.getSettings().getUserAgentString(),
+                        CookieManager.getInstance().getCookie(TrackMedia.BASE_URL)));
+                publishError(error.getErrorCodeName(), message, trackId, true);
+                mainHandler.postDelayed(() -> {
+                    if (released || controller == null) return;
+                    if (controller.getPlaybackState() == Player.STATE_IDLE) {
+                        controller.prepare();
+                        controller.play();
+                    }
+                }, 1500L);
+                return;
+            }
             boolean willSkip = ++consecutiveErrors <= MAX_AUTO_SKIPS
                     && controller != null && controller.hasNextMediaItem();
             publishError(error.getErrorCodeName(), message, trackId, willSkip);

@@ -19,6 +19,7 @@ import java.util.Map;
 
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.session.DataSourceBitmapLoader;
 import androidx.media3.session.DefaultMediaNotificationProvider;
 import androidx.media3.session.MediaSession;
 import androidx.media3.session.MediaSessionService;
@@ -91,6 +92,11 @@ public final class PlaybackService extends MediaSessionService {
                         ? "Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 "
                                 + "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
                         : webUserAgent)
+                // The host can be slow to produce the first byte; the defaults (8 s)
+                // turn that into a playback error and an automatic skip.
+                .setConnectTimeoutMs(20_000)
+                .setReadTimeoutMs(30_000)
+                .setAllowCrossProtocolRedirects(true)
                 .setDefaultRequestProperties(requestHeaders);
         // The cookie is attached per request (not once at service creation), so
         // a long-lived service keeps working after the WebView refreshes it.
@@ -127,6 +133,11 @@ public final class PlaybackService extends MediaSessionService {
         mediaSession = new MediaSession.Builder(this, player)
                 .setId("rivune-playback")
                 .setSessionActivity(sessionActivity)
+                // Notification/lock-screen artwork must use the same cookie/UA
+                // data source as the audio, or the host may answer with a challenge page.
+                .setBitmapLoader(new DataSourceBitmapLoader.Builder(this)
+                        .setDataSourceFactory(dataSourceFactory)
+                        .build())
                 .setCallback(new BridgeSessionCallback())
                 .build();
     }
