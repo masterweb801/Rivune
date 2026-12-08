@@ -9,7 +9,10 @@ import android.content.SharedPreferences;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.AudioAttributes;
@@ -20,6 +23,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.PixelCopy;
 import android.view.View;
 import android.view.WindowInsets;
 import android.webkit.CookieManager;
@@ -465,6 +469,7 @@ public class MainActivity extends Activity {
         try {
             webView = new WebView(this);
             webView.setBackgroundColor(Color.BLACK);
+            styleNativeScrollbar(webView);
             webView.setLayoutParams(new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT
@@ -490,6 +495,22 @@ public class MainActivity extends Activity {
             }
 
             playbackBridge = new NativePlaybackBridge(this, webView);
+            playbackBridge.setHost(new NativePlaybackBridge.Host() {
+                @Override
+                public void onSoftReloadRequested() {
+                    softReloadKeepingUi();
+                }
+
+                @Override
+                public void onPageSettled() {
+                    removeReloadSnapshot(true);
+                }
+
+                @Override
+                public boolean isOnline() {
+                    return isNetworkAvailable();
+                }
+            });
             webView.addJavascriptInterface(playbackBridge, "RivuneNative");
 
             webView.setWebChromeClient(new WebChromeClient());
@@ -591,7 +612,76 @@ public class MainActivity extends Activity {
                 && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
     }
 
+    private ImageView reloadSnapshot;
+    private final Runnable reloadSnapshotTimeout = () -> removeReloadSnapshot(true);
+
+    /**
+     * Reload the page (to pick up new JavaScript/markup) without the user seeing
+     * it happen: a screenshot of the current UI is laid over the WebView until
+     * the reloaded page reports that it has settled. Playback is service-owned
+     * and keeps running; the new page re-attaches to it through the bridge.
+     */
+    private void softReloadKeepingUi() {
+        final WebView view = webView;
+        if (view == null || reloadSnapshot != null || view.getWidth() <= 0 || view.getHeight() <= 0) {
+            if (view != null && reloadSnapshot == null) view.reload();
+            return;
+        }
+        final Bitmap bitmap;
+        try {
+            bitmap = Bitmap.createBitmap(view.getWidth(), view.getHeight(), Bitmap.Config.ARGB_8888);
+        } catch (OutOfMemoryError error) {
+            view.reload();
+            return;
+        }
+        final Runnable cover = () -> {
+            if (webView != view) return;
+            ImageView overlay = new ImageView(this);
+            overlay.setImageBitmap(bitmap);
+            overlay.setScaleType(ImageView.ScaleType.FIT_XY);
+            root.addView(overlay, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            reloadSnapshot = overlay;
+            mainHandler.postDelayed(reloadSnapshotTimeout, 8000L);
+            view.reload();
+        };
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            int[] location = new int[2];
+            view.getLocationInWindow(location);
+            Rect source = new Rect(location[0], location[1],
+                    location[0] + view.getWidth(), location[1] + view.getHeight());
+            try {
+                PixelCopy.request(getWindow(), source, bitmap, result -> {
+                    if (result == PixelCopy.SUCCESS) {
+                        cover.run();
+                    } else if (webView == view) {
+                        view.reload(); // no snapshot available: plain reload
+                    }
+                }, mainHandler);
+            } catch (IllegalArgumentException error) {
+                view.reload();
+            }
+        } else {
+            view.draw(new Canvas(bitmap));
+            cover.run();
+        }
+    }
+
+    private void removeReloadSnapshot(boolean animate) {
+        mainHandler.removeCallbacks(reloadSnapshotTimeout);
+        final ImageView overlay = reloadSnapshot;
+        if (overlay == null) return;
+        reloadSnapshot = null;
+        if (animate) {
+            overlay.animate().alpha(0f).setDuration(160L)
+                    .withEndAction(() -> root.removeView(overlay)).start();
+        } else {
+            root.removeView(overlay);
+        }
+    }
+
     private void showOfflineScreen() {
+        removeReloadSnapshot(false);
         if (root == null || isFinishing()) return;
         if (splashView != null) {
             root.removeView(splashView);
@@ -636,6 +726,26 @@ public class MainActivity extends Activity {
         offlineView = panel;
         root.addView(panel, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+    }
+
+    /**
+     * The WebView draws its own native scrollbar and ignores page CSS, so theme
+     * it here: a slim rounded thumb in the RIVUNE accent colour, no track.
+     * Custom scrollbar drawables need API 29; older devices keep the default.
+     */
+    private void styleNativeScrollbar(WebView view) {
+        view.setVerticalScrollBarEnabled(true);
+        view.setHorizontalScrollBarEnabled(false);
+        view.setScrollBarStyle(View.SCROLLBARS_INSIDE_OVERLAY);
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return;
+        float density = getResources().getDisplayMetrics().density;
+        GradientDrawable thumb = new GradientDrawable();
+        thumb.setShape(GradientDrawable.RECTANGLE);
+        thumb.setColor(Color.parseColor("#7955DC"));
+        thumb.setCornerRadius(3f * density);
+        thumb.setSize(Math.round(6f * density), Math.round(48f * density));
+        view.setVerticalScrollbarThumbDrawable(thumb);
+        view.setVerticalScrollbarTrackDrawable(null);
     }
 
     private boolean backCheckPending;
