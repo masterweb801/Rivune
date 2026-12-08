@@ -59,6 +59,7 @@ final class NativePlaybackBridge {
     private static final long PROGRESS_INTERVAL_MS = 750L;
     private static final long PUBLISH_DEBOUNCE_MS = 60L;
     private static final int MAX_AUTO_SKIPS = 3;
+    private static final long BUFFERING_WATCHDOG_MS = 25_000L;
 
     private final Activity activity;
     private final WebView webView;
@@ -93,6 +94,12 @@ final class NativePlaybackBridge {
     private final Player.Listener playerListener = new Player.Listener() {
         @Override
         public void onEvents(Player player, Player.Events events) {
+            if (events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED)) {
+                mainHandler.removeCallbacks(bufferingWatchdog);
+                if (player.getPlaybackState() == Player.STATE_BUFFERING && player.getPlayWhenReady()) {
+                    mainHandler.postDelayed(bufferingWatchdog, BUFFERING_WATCHDOG_MS);
+                }
+            }
             boolean structural = events.containsAny(
                     Player.EVENT_TIMELINE_CHANGED,
                     Player.EVENT_MEDIA_ITEM_TRANSITION,
@@ -131,47 +138,63 @@ final class NativePlaybackBridge {
             String message = details.toString();
             Log.e(TAG, message, error);
 
-            String trackId = currentTrackId();
-
-            // A track that merely failed to start (slow first byte, expired
-            // session cookie, host hiccup) is retried once with a fresh cookie
-            // before the queue moves on.
-            if (trackId != null && !trackId.equals(retriedTrackId) && controller != null) {
-                retriedTrackId = trackId;
-                activity.runOnUiThread(() -> PlaybackService.setWebRequestContext(
-                        webView.getSettings().getUserAgentString(),
-                        CookieManager.getInstance().getCookie(TrackMedia.BASE_URL)));
-                publishError(error.getErrorCodeName(), message, trackId, true);
-                mainHandler.postDelayed(() -> {
-                    if (released || controller == null) return;
-                    if (controller.getPlaybackState() == Player.STATE_IDLE) {
-                        controller.prepare();
-                        controller.play();
-                    }
-                }, 1500L);
-                return;
-            }
-            boolean willSkip = ++consecutiveErrors <= MAX_AUTO_SKIPS
-                    && controller != null && controller.hasNextMediaItem();
-            publishError(error.getErrorCodeName(), message, trackId, willSkip);
             activity.runOnUiThread(() -> Toast.makeText(
                     activity, "RIVUNE playback error: " + message,
                     Toast.LENGTH_LONG
             ).show());
+            handleLoadFailure(error.getErrorCodeName(), message, currentTrackId());
+        }
+    };
 
-            if (willSkip) {
-                // A broken or deleted track must not stall the whole queue. The
-                // counter stops a network outage from skipping through everything.
-                mainHandler.postDelayed(() -> {
-                    if (released || controller == null) return;
-                    if (controller.getPlaybackState() == Player.STATE_IDLE
-                            && controller.hasNextMediaItem()) {
-                        controller.seekToNextMediaItem();
-                        controller.prepare();
-                        controller.play();
-                    }
-                }, 1200L);
-            }
+    /**
+     * A track failed to start (error, or buffering never finished). Retry the
+     * same track once with a fresh cookie, then move on so one broken or slow
+     * track cannot stall the queue. The counter stops a network outage from
+     * skipping through everything.
+     */
+    private void handleLoadFailure(String code, String message, String trackId) {
+        if (released || controller == null) return;
+
+        if (trackId != null && !trackId.equals(retriedTrackId)) {
+            retriedTrackId = trackId;
+            PlaybackService.setWebRequestContext(
+                    webView.getSettings().getUserAgentString(),
+                    CookieManager.getInstance().getCookie(TrackMedia.BASE_URL));
+            publishError(code, message, trackId, true);
+            mainHandler.postDelayed(() -> {
+                if (released || controller == null) return;
+                if (controller.getPlaybackState() == Player.STATE_IDLE) {
+                    controller.prepare();
+                    controller.play();
+                }
+            }, 1500L);
+            return;
+        }
+
+        boolean willSkip = ++consecutiveErrors <= MAX_AUTO_SKIPS && controller.hasNextMediaItem();
+        publishError(code, message, trackId, willSkip);
+        if (willSkip) {
+            mainHandler.postDelayed(() -> {
+                if (released || controller == null) return;
+                if (controller.getPlaybackState() == Player.STATE_IDLE
+                        && controller.hasNextMediaItem()) {
+                    controller.seekToNextMediaItem();
+                    controller.prepare();
+                    controller.play();
+                }
+            }, 1200L);
+        }
+    }
+
+    /** Buffering that never completes must not leave the UI stuck on its spinner. */
+    private final Runnable bufferingWatchdog = new Runnable() {
+        @Override
+        public void run() {
+            if (released || controller == null) return;
+            if (controller.getPlaybackState() != Player.STATE_BUFFERING) return;
+            controller.stop(); // back to IDLE; the queue is kept
+            handleLoadFailure("LOAD_TIMEOUT",
+                    "The track did not start loading in time", currentTrackId());
         }
     };
 
@@ -271,7 +294,14 @@ final class NativePlaybackBridge {
                 new ComponentName(activity, PlaybackService.class)
         );
         final ListenableFuture<MediaController> future =
-                new MediaController.Builder(activity, token).buildAsync();
+                new MediaController.Builder(activity, token)
+                        .setListener(new MediaController.Listener() {
+                            @Override
+                            public void onDisconnected(MediaController disconnected) {
+                                mainHandler.post(() -> handleServiceDisconnected(disconnected));
+                            }
+                        })
+                        .buildAsync();
         controllerFuture = future;
         future.addListener(() -> {
             if (released) {
@@ -289,6 +319,29 @@ final class NativePlaybackBridge {
                         "Could not connect to the native playback service", null, false);
             }
         }, mainExecutor);
+    }
+
+    /**
+     * The playback service went away (crash, memory pressure, restart). Without
+     * this the controller stays non-null but dead and every button is ignored.
+     * Drop it, reconnect, and handshake again; the page re-describes its queue.
+     */
+    private void handleServiceDisconnected(MediaController disconnected) {
+        if (released || controller != disconnected) return;
+        Log.w(TAG, "Playback service disconnected; reconnecting");
+        mainHandler.removeCallbacks(bufferingWatchdog);
+        mainHandler.removeCallbacks(progressRunnable);
+        try {
+            controller.removeListener(playerListener);
+            controller.release();
+        } catch (RuntimeException ignored) {
+            // Already gone.
+        }
+        controller = null;
+        nativeModeEnabled = false;
+        if (pageReady) {
+            connectToPlaybackService();
+        }
     }
 
     private void activateNativeModeIfReady() {
@@ -344,6 +397,9 @@ final class NativePlaybackBridge {
 
     private void receiveMessage(String rawMessage) {
         if (released) return;
+        if (controller != null && !controller.isConnected()) {
+            handleServiceDisconnected(controller);
+        }
         if (controller == null || !nativeModeEnabled) {
             if (pendingMessages.size() < MAX_PENDING_MESSAGES) pendingMessages.add(rawMessage);
             return;
