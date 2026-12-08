@@ -216,9 +216,26 @@ final class NativePlaybackBridge {
         dispatchState(full);
     };
 
+    /** App-level services the bridge needs from the Activity (refresh support). */
+    interface Host {
+        /** The page asked for a reload that keeps the current UI on screen meanwhile. */
+        void onSoftReloadRequested();
+
+        /** The page finished its first load after a (re)load and shows its settled UI. */
+        void onPageSettled();
+
+        boolean isOnline();
+    }
+
+    private Host host;
+
     NativePlaybackBridge(Activity activity, WebView webView) {
         this.activity = activity;
         this.webView = webView;
+    }
+
+    void setHost(Host host) {
+        this.host = host;
     }
 
     // ---- Entry point from JavaScript -----------------------------------------
@@ -357,6 +374,8 @@ final class NativePlaybackBridge {
             capabilities.put("repeatMode");
             capabilities.put("nativeShuffle");
             capabilities.put("bufferedPosition");
+            capabilities.put("appRefresh");
+            capabilities.put("softReload");
             info.put("capabilities", capabilities);
         } catch (JSONException ignored) {
             // Constant keys; cannot fail.
@@ -439,6 +458,15 @@ final class NativePlaybackBridge {
                     break;
                 case "queueChanged":
                     handleQueueChanged(payload);
+                    break;
+                case "appRefresh":
+                    handleAppRefresh();
+                    break;
+                case "softReload":
+                    if (host != null) host.onSoftReloadRequested();
+                    break;
+                case "pageSettled":
+                    if (host != null) host.onPageSettled();
                     break;
                 case "playTrack":
                     playTrack(payload);
@@ -855,6 +883,23 @@ final class NativePlaybackBridge {
         } catch (Exception ignored) {
             // A stale page or malformed transient state must not interrupt audio playback.
         }
+    }
+
+    /**
+     * Native half of a pull-to-refresh: renew the session context used by
+     * playback requests, resync the page with the real playback state, and
+     * report connectivity so the page can stop early when offline.
+     */
+    private void handleAppRefresh() {
+        PlaybackService.setWebRequestContext(
+                webView.getSettings().getUserAgentString(),
+                CookieManager.getInstance().getCookie(TrackMedia.BASE_URL));
+        CookieManager.getInstance().flush();
+        if (controller == null) connectToPlaybackService();
+        boolean online = host == null || host.isOnline();
+        if (online && controller != null) publishState(true);
+        evaluate("window.RivunePlayback && window.RivunePlayback.onNativeRefresh("
+                + "{ok:true,connected:" + online + "})", null);
     }
 
     private void publishError(String code, String message, String trackId, boolean recoverable) {
