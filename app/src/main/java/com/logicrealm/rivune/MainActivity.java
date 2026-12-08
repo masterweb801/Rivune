@@ -638,8 +638,51 @@ public class MainActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
     }
 
+    private boolean backCheckPending;
+
+    /**
+     * Back first closes the topmost in-page layer (the expanded player, then
+     * search). Only when the page has nothing to close does the app navigate
+     * back or exit. If the page does not answer quickly (e.g. a frozen
+     * WebView), fall back to the normal behaviour so Back never feels dead.
+     */
     @Override
     public void onBackPressed() {
+        if (webView == null || !TrackMedia.isTrustedPage(webView.getUrl())) {
+            performBack();
+            return;
+        }
+        if (backCheckPending) return;
+        backCheckPending = true;
+        final boolean[] answered = {false};
+        final Runnable fallback = () -> {
+            if (answered[0]) return;
+            answered[0] = true;
+            backCheckPending = false;
+            performBack();
+        };
+        mainHandler.postDelayed(fallback, 350L);
+        try {
+            webView.evaluateJavascript(
+                    "(function(){try{return !!(window.RivunePlayback"
+                            + "&&window.RivunePlayback.handleBack"
+                            + "&&window.RivunePlayback.handleBack());}catch(e){return false;}})()",
+                    value -> {
+                        if (answered[0]) return;
+                        answered[0] = true;
+                        mainHandler.removeCallbacks(fallback);
+                        backCheckPending = false;
+                        if (!"true".equals(value)) performBack();
+                    });
+        } catch (RuntimeException error) {
+            answered[0] = true;
+            mainHandler.removeCallbacks(fallback);
+            backCheckPending = false;
+            performBack();
+        }
+    }
+
+    private void performBack() {
         if (webView != null && webView.canGoBack()) {
             webView.goBack();
         } else {
