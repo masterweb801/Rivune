@@ -465,6 +465,10 @@ public class MainActivity extends Activity {
         try {
             webView = new WebView(this);
             webView.setBackgroundColor(Color.BLACK);
+            // The page draws its own themed scroll indicator (assets/js/scrollbar.js);
+            // the native WebView scrollbar ignores page CSS, so hide it.
+            webView.setVerticalScrollBarEnabled(false);
+            webView.setHorizontalScrollBarEnabled(false);
             webView.setLayoutParams(new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT
