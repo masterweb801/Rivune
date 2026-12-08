@@ -465,10 +465,7 @@ public class MainActivity extends Activity {
         try {
             webView = new WebView(this);
             webView.setBackgroundColor(Color.BLACK);
-            // The page draws its own themed scroll indicator (assets/js/scrollbar.js);
-            // the native WebView scrollbar ignores page CSS, so hide it.
-            webView.setVerticalScrollBarEnabled(false);
-            webView.setHorizontalScrollBarEnabled(false);
+            styleNativeScrollbar(webView);
             webView.setLayoutParams(new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT
@@ -640,6 +637,26 @@ public class MainActivity extends Activity {
         offlineView = panel;
         root.addView(panel, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+    }
+
+    /**
+     * The WebView draws its own native scrollbar and ignores page CSS, so theme
+     * it here: a slim rounded thumb in the RIVUNE accent colour, no track.
+     * Custom scrollbar drawables need API 29; older devices keep the default.
+     */
+    private void styleNativeScrollbar(WebView view) {
+        view.setVerticalScrollBarEnabled(true);
+        view.setHorizontalScrollBarEnabled(false);
+        view.setScrollBarStyle(View.SCROLLBARS_INSIDE_OVERLAY);
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return;
+        float density = getResources().getDisplayMetrics().density;
+        GradientDrawable thumb = new GradientDrawable();
+        thumb.setShape(GradientDrawable.RECTANGLE);
+        thumb.setColor(Color.parseColor("#7955DC"));
+        thumb.setCornerRadius(3f * density);
+        thumb.setSize(Math.round(6f * density), Math.round(48f * density));
+        view.setVerticalScrollbarThumbDrawable(thumb);
+        view.setVerticalScrollbarTrackDrawable(null);
     }
 
     private boolean backCheckPending;
