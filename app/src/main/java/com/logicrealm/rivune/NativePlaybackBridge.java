@@ -225,6 +225,9 @@ final class NativePlaybackBridge {
         void onPageSettled();
 
         boolean isOnline();
+
+        /** The page asked to log in with a provider; sign-in runs in the system browser. */
+        void onExternalAuthRequested(String provider);
     }
 
     private Host host;
@@ -376,6 +379,7 @@ final class NativePlaybackBridge {
             capabilities.put("bufferedPosition");
             capabilities.put("appRefresh");
             capabilities.put("softReload");
+            capabilities.put("externalAuth");
             info.put("capabilities", capabilities);
         } catch (JSONException ignored) {
             // Constant keys; cannot fail.
@@ -465,6 +469,13 @@ final class NativePlaybackBridge {
                 case "softReload":
                     if (host != null) host.onSoftReloadRequested();
                     break;
+                case "openAuth": {
+                    String provider = payload.optString("provider", "");
+                    if (("google".equals(provider) || "facebook".equals(provider)) && host != null) {
+                        host.onExternalAuthRequested(provider);
+                    }
+                    break;
+                }
                 case "pageSettled":
                     if (host != null) host.onPageSettled();
                     break;

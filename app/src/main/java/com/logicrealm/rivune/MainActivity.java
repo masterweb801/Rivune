@@ -1,6 +1,7 @@
 package com.logicrealm.rivune;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.IntentFilter;
@@ -8,6 +9,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.ConnectivityManager;
 import android.net.Network;
+import android.net.Uri;
 import android.net.NetworkCapabilities;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -27,6 +29,7 @@ import android.view.PixelCopy;
 import android.view.View;
 import android.view.WindowInsets;
 import android.webkit.CookieManager;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -37,6 +40,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.work.Constraints;
 import androidx.work.ExistingPeriodicWorkPolicy;
@@ -46,7 +50,9 @@ import androidx.work.OneTimeWorkRequest;
 import androidx.work.PeriodicWorkRequest;
 import androidx.work.WorkManager;
 
+import java.security.SecureRandom;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -60,6 +66,17 @@ import java.net.URL;
 public class MainActivity extends Activity {
 
     private static final String START_URL = "https://rivune.page.gd/";
+
+    // Login runs in the system browser and returns through rivune://auth?code=...
+    private static final String AUTH_PREFS = "rivune_auth";
+    private static final String PREF_AUTH_NONCE = "nonce";
+    private static final String PREF_AUTH_NONCE_AT = "nonce_at";
+    private static final long AUTH_NONCE_TTL_MS = 10 * 60 * 1000L;
+    private static final Pattern AUTH_CODE = Pattern.compile("[0-9a-f]{64}");
+    private static final Pattern AUTH_PROFILE = Pattern.compile("[A-Za-z0-9_-]{0,2000}");
+    private static final int REQUEST_FILE_CHOOSER = 4101;
+    private String pendingStartUrl;
+    private ValueCallback<Uri[]> fileChooserCallback;
     private static final String LATEST_RELEASE_API =
             "https://api.github.com/repos/masterweb801/Rivune/releases/latest";
     private static final String LATEST_RELEASE_PAGE =
@@ -104,6 +121,7 @@ public class MainActivity extends Activity {
         applySafeAreaInsets();
 
         scheduleVersionChecks();
+        handleAuthIntent(getIntent());
         if (!showSavedMandatoryUpdate()) openRivune();
     }
 
@@ -510,10 +528,30 @@ public class MainActivity extends Activity {
                 public boolean isOnline() {
                     return isNetworkAvailable();
                 }
+
+                @Override
+                public void onExternalAuthRequested(String provider) {
+                    startExternalAuth(provider);
+                }
             });
             webView.addJavascriptInterface(playbackBridge, "RivuneNative");
 
-            webView.setWebChromeClient(new WebChromeClient());
+            webView.setWebChromeClient(new WebChromeClient() {
+                // Lets the page's file input (uploading MP3s) open Android's file picker.
+                @Override
+                public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
+                        FileChooserParams params) {
+                    if (fileChooserCallback != null) fileChooserCallback.onReceiveValue(null);
+                    fileChooserCallback = callback;
+                    try {
+                        startActivityForResult(params.createIntent(), REQUEST_FILE_CHOOSER);
+                    } catch (ActivityNotFoundException | SecurityException error) {
+                        fileChooserCallback = null;
+                        return false;
+                    }
+                    return true;
+                }
+            });
             webView.setWebViewClient(new WebViewClient() {
                 @Override
                 public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -572,7 +610,9 @@ public class MainActivity extends Activity {
             if (!isNetworkAvailable()) {
                 showOfflineScreen();
             } else {
-                webView.loadUrl(START_URL);
+                String first = pendingStartUrl != null ? pendingStartUrl : START_URL;
+                pendingStartUrl = null;
+                webView.loadUrl(first);
             }
         } catch (RuntimeException error) {
             showStartupError(error);
@@ -808,6 +848,75 @@ public class MainActivity extends Activity {
             playbackBridge = null;
         }
         stopService(new android.content.Intent(this, PlaybackService.class));
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleAuthIntent(intent);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQUEST_FILE_CHOOSER) {
+            if (fileChooserCallback != null) {
+                fileChooserCallback.onReceiveValue(
+                        WebChromeClient.FileChooserParams.parseResult(resultCode, data));
+                fileChooserCallback = null;
+            }
+            return;
+        }
+        super.onActivityResult(requestCode, resultCode, data);
+    }
+
+    /** Open the browser page that signs the listener in. The app keeps a secret that only it can redeem. */
+    private void startExternalAuth(String provider) {
+        if (!"google".equals(provider) && !"facebook".equals(provider)) return;
+        byte[] random = new byte[16];
+        new SecureRandom().nextBytes(random);
+        StringBuilder nonce = new StringBuilder();
+        for (byte value : random) nonce.append(String.format("%02x", value));
+        getSharedPreferences(AUTH_PREFS, MODE_PRIVATE).edit()
+                .putString(PREF_AUTH_NONCE, nonce.toString())
+                .putLong(PREF_AUTH_NONCE_AT, System.currentTimeMillis())
+                .apply();
+        Uri uri = Uri.parse(START_URL + "auth-app.php?provider=" + provider + "&n=" + nonce);
+        Intent browser = new Intent(Intent.ACTION_VIEW, uri);
+        browser.addCategory(Intent.CATEGORY_BROWSABLE);
+        try {
+            startActivity(browser);
+        } catch (ActivityNotFoundException error) {
+            Toast.makeText(this, "No browser found to log in with.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** rivune://auth?code=...: trade the one-time code for a session inside this WebView. */
+    private void handleAuthIntent(Intent intent) {
+        if (intent == null) return;
+        Uri data = intent.getData();
+        if (data == null || !"rivune".equals(data.getScheme()) || !"auth".equals(data.getHost())) return;
+        intent.setData(null); // handle each link once, even if the activity is recreated
+        String code = data.getQueryParameter("code");
+        String profile = data.getQueryParameter("p");
+        SharedPreferences prefs = getSharedPreferences(AUTH_PREFS, MODE_PRIVATE);
+        String nonce = prefs.getString(PREF_AUTH_NONCE, null);
+        long issuedAt = prefs.getLong(PREF_AUTH_NONCE_AT, 0L);
+        prefs.edit().remove(PREF_AUTH_NONCE).remove(PREF_AUTH_NONCE_AT).apply(); // single use
+        if (code == null || !AUTH_CODE.matcher(code).matches() || nonce == null
+                || System.currentTimeMillis() - issuedAt > AUTH_NONCE_TTL_MS) {
+            return;
+        }
+        StringBuilder url = new StringBuilder(START_URL)
+                .append("auth.php?action=redeem&code=").append(code).append("&n=").append(nonce);
+        if (profile != null && !profile.isEmpty() && AUTH_PROFILE.matcher(profile).matches()) {
+            url.append("#p=").append(profile);
+        }
+        if (webView != null) {
+            webView.loadUrl(url.toString());
+        } else {
+            pendingStartUrl = url.toString();
+        }
     }
 
     @Override
