@@ -47,6 +47,9 @@ import java.util.concurrent.Executor;
  */
 final class NativePlaybackBridge {
     private static final String TAG = "RivunePlayback";
+    private static final String PLAYBACK_PREFS = "rivune_playback_resume";
+    private static final String PREF_LAST_TRACK = "last_track_json";
+    private static final String PREF_LAST_POSITION = "last_position_ms";
     private static final String CONTRACT = "rivune.playback";
     private static final int MIN_VERSION = 1;
     private static final int MAX_VERSION = 2;
@@ -105,6 +108,7 @@ final class NativePlaybackBridge {
                     Player.EVENT_MEDIA_ITEM_TRANSITION,
                     Player.EVENT_REPEAT_MODE_CHANGED,
                     Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED);
+            persistPlaybackCheckpoint();
             publishState(structural);
             scheduleProgressUpdate();
             diagnoseSeekbar(player);
@@ -204,6 +208,7 @@ final class NativePlaybackBridge {
             if (released || controller == null || !nativeModeEnabled) return;
             publishState(false);
             if (controller.isPlaying()) {
+                persistPlaybackCheckpoint();
                 mainHandler.postDelayed(this, PROGRESS_INTERVAL_MS);
             }
         }
@@ -285,6 +290,7 @@ final class NativePlaybackBridge {
     }
 
     void release() {
+        persistPlaybackCheckpoint();
         released = true;
         trustedPage = false;
         pageReady = false;
@@ -332,6 +338,7 @@ final class NativePlaybackBridge {
                 controller = future.get();
                 controllerFuture = null;
                 controller.addListener(playerListener);
+                restorePlaybackCheckpointIfNeeded();
                 activateNativeModeIfReady();
             } catch (Exception error) {
                 controllerFuture = null;
@@ -808,6 +815,55 @@ final class NativePlaybackBridge {
     private static float clamp01(float value) {
         if (Float.isNaN(value)) return 1f;
         return Math.max(0f, Math.min(1f, value));
+    }
+
+    /**
+     * Keep a compact local checkpoint of the native player. This is Android-only:
+     * it survives Activity/WebView recreation and service shutdown without involving
+     * the website or its browser storage.
+     */
+    private void persistPlaybackCheckpoint() {
+        if (controller == null) return;
+        MediaItem current = controller.getCurrentMediaItem();
+        if (current == null || current.mediaId == null || current.mediaId.isEmpty()) return;
+        try {
+            JSONObject track = TrackMedia.toJson(current);
+            activity.getSharedPreferences(PLAYBACK_PREFS, Activity.MODE_PRIVATE)
+                    .edit()
+                    .putString(PREF_LAST_TRACK, track.toString())
+                    .putLong(PREF_LAST_POSITION,
+                            Math.max(0L, controller.getCurrentPosition()))
+                    .apply();
+        } catch (JSONException | RuntimeException error) {
+            Log.w(TAG, "Could not save the last playback checkpoint", error);
+        }
+    }
+
+    /**
+     * Restore only when the service has no live queue. A surviving MediaSession
+     * always wins, so a WebView reload cannot rewind active playback.
+     * The restored item is prepared at its saved position but remains paused;
+     * playback resumes only after the listener presses Play.
+     */
+    private void restorePlaybackCheckpointIfNeeded() {
+        if (controller == null || controller.getMediaItemCount() > 0) return;
+        android.content.SharedPreferences prefs =
+                activity.getSharedPreferences(PLAYBACK_PREFS, Activity.MODE_PRIVATE);
+        String rawTrack = prefs.getString(PREF_LAST_TRACK, null);
+        if (rawTrack == null || rawTrack.trim().isEmpty()) return;
+        try {
+            JSONObject savedTrack = new JSONObject(rawTrack);
+            MediaItem item = TrackMedia.toMediaItem(savedTrack, TrackMedia.BASE_URL);
+            if (item == null) return;
+            long positionMs = Math.max(0L, prefs.getLong(PREF_LAST_POSITION, 0L));
+            controller.setMediaItem(item, positionMs);
+            controller.prepare();
+            controller.pause();
+            Log.i(TAG, "Restored last track " + item.mediaId
+                    + " at " + positionMs + " ms");
+        } catch (JSONException | RuntimeException error) {
+            Log.w(TAG, "Could not restore the last playback checkpoint", error);
+        }
     }
 
     // ---- Outbound state (native -> web) ------------------------------------------------
