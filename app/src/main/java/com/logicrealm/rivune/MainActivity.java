@@ -820,7 +820,8 @@ public class MainActivity extends Activity {
                             + "&&typeof window.RivunePlayback.handleBack==='function'"
                             + "&&window.RivunePlayback.handleBack());}catch(e){}"
                             + "if(handled)return 1;"
-                            + "var p=(window.location.pathname||'/').replace(/\\\\/+$/, '')||'/';"
+                            + "var p=window.location.pathname||'/';"
+                            + "while(p.length>1&&p.charAt(p.length-1)==='/')p=p.slice(0,-1);"
                             + "return (p==='/'||p==='/index.php')?2:0;"
                             + "})()",
                     value -> {
