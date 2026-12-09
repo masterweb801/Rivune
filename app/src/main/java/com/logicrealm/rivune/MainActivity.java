@@ -900,14 +900,8 @@ public class MainActivity extends Activity {
         if (webView == null) return;
         if (hasTrustedBackEntry()) {
             webView.goBack();
-        } else {
-            // No trusted destination exists. Staying is safer than leaving RIVUNE.
-            try {
-                webView.evaluateJavascript("window.history.back()", null);
-            } catch (RuntimeException ignored) {
-                // Staying on the current page is safer than exiting from it.
-            }
         }
+        // No trusted destination exists; stay on the current RIVUNE screen.
     }
 
     /** Only Home may close the Activity; release() checkpoints even paused tracks. */
