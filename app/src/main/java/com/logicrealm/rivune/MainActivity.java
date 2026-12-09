@@ -839,7 +839,9 @@ public class MainActivity extends Activity {
                         // A single-page app can keep the same URL while adding
                         // navigable states with pushState(). Always unwind the
                         // WebView history before considering an Activity exit.
-                        if (webView != null && webView.canGoBack()) {
+                        // Only unwind entries that belong to RIVUNE. A redirect or
+                        // external page must never pull the WebView out of the trusted app.
+                        if (hasTrustedBackEntry()) {
                             webView.goBack();
                             return;
                         }
@@ -884,14 +886,22 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Non-Home screens always remain inside RIVUNE, even without history. */
+    /** True only when the previous WebView entry is another trusted RIVUNE page. */
+    private boolean hasTrustedBackEntry() {
+        if (webView == null || !webView.canGoBack()) return false;
+        android.webkit.WebBackForwardList history = webView.copyBackForwardList();
+        int previousIndex = history.getCurrentIndex() - 1;
+        if (previousIndex < 0) return false;
+        return TrackMedia.isTrustedPage(history.getItemAtIndex(previousIndex).getUrl());
+    }
+
+    /** Non-Home screens always remain inside RIVUNE, even without trusted history. */
     private void navigateBackWithinApp() {
         if (webView == null) return;
-        if (webView.canGoBack()) {
+        if (hasTrustedBackEntry()) {
             webView.goBack();
         } else {
-            // Covers page routers that expose history through the JS History API.
-            // If there is no previous entry, this is harmless and must not exit.
+            // No trusted destination exists. Staying is safer than leaving RIVUNE.
             try {
                 webView.evaluateJavascript("window.history.back()", null);
             } catch (RuntimeException ignored) {
