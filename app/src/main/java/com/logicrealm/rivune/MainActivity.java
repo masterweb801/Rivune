@@ -831,12 +831,24 @@ public class MainActivity extends Activity {
                         mainHandler.removeCallbacks(fallback);
                         backCheckPending = false;
                         if ("1".equals(value)) {
-                            // The page consumed Back (for example, closed Search).
+                            // The page consumed Back (for example, closed Search,
+                            // minimized the expanded player, or returned to Home).
                             return;
                         }
-                        if ("2".equals(value)) {
+
+                        // A single-page app can keep the same URL while adding
+                        // navigable states with pushState(). Always unwind the
+                        // WebView history before considering an Activity exit.
+                        if (webView != null && webView.canGoBack()) {
+                            webView.goBack();
+                            return;
+                        }
+
+                        if ("2".equals(value)
+                                && isHomePageUrl(webView == null ? null : webView.getUrl())) {
                             exitFromHome();
                         } else {
+                            // Unknown/non-Home states must never close the app.
                             navigateBackWithinApp();
                         }
                     });
@@ -848,13 +860,13 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Conservative fallback if JavaScript is unavailable or the page is frozen. */
+    /**
+     * If the page cannot answer, do not assume that Home is visually active:
+     * a search panel, expanded player, or nested view may still be open.
+     * Try the WebView history and otherwise stay in the Activity.
+     */
     private void performBackFallback() {
-        if (isHomePageUrl(webView == null ? null : webView.getUrl())) {
-            exitFromHome();
-        } else {
-            navigateBackWithinApp();
-        }
+        navigateBackWithinApp();
     }
 
     private boolean isHomePageUrl(String rawUrl) {
