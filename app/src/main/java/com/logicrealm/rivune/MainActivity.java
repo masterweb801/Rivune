@@ -791,15 +791,15 @@ public class MainActivity extends Activity {
     private boolean backCheckPending;
 
     /**
-     * Back first closes the topmost in-page layer (the expanded player, then
-     * search). Only when the page has nothing to close does the app navigate
-     * back or exit. If the page does not answer quickly (e.g. a frozen
-     * WebView), fall back to the normal behaviour so Back never feels dead.
+     * Back first gives the page a chance to dismiss its topmost transient UI
+     * (search, expanded player, dialogs, and other page-owned layers). The
+     * native app may exit only when the actual Home URL is active.
      */
     @Override
     public void onBackPressed() {
+        // Splash, offline, startup-error, and update-gate screens are not Home.
+        // Never finish the Activity from these states.
         if (webView == null || !TrackMedia.isTrustedPage(webView.getUrl())) {
-            performBack();
             return;
         }
         if (backCheckPending) return;
@@ -809,37 +809,84 @@ public class MainActivity extends Activity {
             if (answered[0]) return;
             answered[0] = true;
             backCheckPending = false;
-            performBack();
+            performBackFallback();
         };
-        mainHandler.postDelayed(fallback, 350L);
+        mainHandler.postDelayed(fallback, 500L);
         try {
             webView.evaluateJavascript(
-                    "(function(){try{return !!(window.RivunePlayback"
-                            + "&&window.RivunePlayback.handleBack"
-                            + "&&window.RivunePlayback.handleBack());}catch(e){return false;}})()",
+                    "(function(){"
+                            + "var handled=false;"
+                            + "try{handled=!!(window.RivunePlayback"
+                            + "&&typeof window.RivunePlayback.handleBack==='function'"
+                            + "&&window.RivunePlayback.handleBack());}catch(e){}"
+                            + "if(handled)return 1;"
+                            + "var p=(window.location.pathname||'/').replace(/\\\\/+$/, '')||'/';"
+                            + "return (p==='/'||p==='/index.php')?2:0;"
+                            + "})()",
                     value -> {
                         if (answered[0]) return;
                         answered[0] = true;
                         mainHandler.removeCallbacks(fallback);
                         backCheckPending = false;
-                        if (!"true".equals(value)) performBack();
+                        if ("1".equals(value)) {
+                            // The page consumed Back (for example, closed Search).
+                            return;
+                        }
+                        if ("2".equals(value)) {
+                            exitFromHome();
+                        } else {
+                            navigateBackWithinApp();
+                        }
                     });
         } catch (RuntimeException error) {
             answered[0] = true;
             mainHandler.removeCallbacks(fallback);
             backCheckPending = false;
-            performBack();
+            performBackFallback();
         }
     }
 
-    private void performBack() {
-        if (webView != null && webView.canGoBack()) {
+    /** Conservative fallback if JavaScript is unavailable or the page is frozen. */
+    private void performBackFallback() {
+        if (isHomePageUrl(webView == null ? null : webView.getUrl())) {
+            exitFromHome();
+        } else {
+            navigateBackWithinApp();
+        }
+    }
+
+    private boolean isHomePageUrl(String rawUrl) {
+        if (!TrackMedia.isTrustedPage(rawUrl)) return false;
+        try {
+            Uri uri = Uri.parse(rawUrl);
+            String path = uri.getPath();
+            return path == null || path.isEmpty()
+                    || "/".equals(path) || "/index.php".equals(path);
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    /** Non-Home screens always remain inside RIVUNE, even without history. */
+    private void navigateBackWithinApp() {
+        if (webView == null) return;
+        if (webView.canGoBack()) {
             webView.goBack();
         } else {
-            // An explicit Back-button exit must also terminate native playback.
-            stopPlaybackService();
-            super.onBackPressed();
+            // Covers page routers that expose history through the JS History API.
+            // If there is no previous entry, this is harmless and must not exit.
+            try {
+                webView.evaluateJavascript("window.history.back()", null);
+            } catch (RuntimeException ignored) {
+                // Staying on the current page is safer than exiting from it.
+            }
         }
+    }
+
+    /** Only Home may close the Activity; release() checkpoints even paused tracks. */
+    private void exitFromHome() {
+        stopPlaybackService();
+        super.onBackPressed();
     }
 
     private void stopPlaybackService() {
