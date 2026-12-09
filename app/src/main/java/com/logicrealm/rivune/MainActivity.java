@@ -822,7 +822,8 @@ public class MainActivity extends Activity {
                             + "if(handled)return 1;"
                             + "var p=window.location.pathname||'/';"
                             + "while(p.length>1&&p.charAt(p.length-1)==='/')p=p.slice(0,-1);"
-                            + "return (p==='/'||p==='/index.php')?2:0;"
+                            + "return (p==='/'||p==='/index.php')"
+                            + "&&!window.location.search&&!window.location.hash?2:0;"
                             + "})()",
                     value -> {
                         if (answered[0]) return;
@@ -861,8 +862,11 @@ public class MainActivity extends Activity {
         try {
             Uri uri = Uri.parse(rawUrl);
             String path = uri.getPath();
-            return path == null || path.isEmpty()
+            boolean homePath = path == null || path.isEmpty()
                     || "/".equals(path) || "/index.php".equals(path);
+            return homePath
+                    && (uri.getQuery() == null || uri.getQuery().isEmpty())
+                    && (uri.getFragment() == null || uri.getFragment().isEmpty());
         } catch (RuntimeException ignored) {
             return false;
         }
