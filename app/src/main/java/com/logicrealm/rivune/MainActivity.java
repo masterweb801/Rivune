@@ -1,6 +1,7 @@
 package com.logicrealm.rivune;
 
-import android.app.Activity;
+import androidx.activity.ComponentActivity;
+import androidx.activity.OnBackPressedCallback;
 import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -63,7 +64,7 @@ import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 
-public class MainActivity extends Activity {
+public class MainActivity extends ComponentActivity {
 
     private static final String START_URL = "https://rivune.page.gd/";
 
@@ -113,6 +114,12 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override public void handleOnBackPressed() {
+                handleSystemBack();
+            }
+        });
 
         root = new FrameLayout(this);
         root.setBackgroundColor(getColorCompat(R.color.rivune_midnight));
@@ -795,8 +802,7 @@ public class MainActivity extends Activity {
      * (search, expanded player, dialogs, and other page-owned layers). The
      * native app may exit only when the actual Home URL is active.
      */
-    @Override
-    public void onBackPressed() {
+    private void handleSystemBack() {
         // Splash, offline, startup-error, and update-gate screens are not Home.
         // Never finish the Activity from these states.
         if (webView == null || !TrackMedia.isTrustedPage(webView.getUrl())) {
@@ -907,7 +913,7 @@ public class MainActivity extends Activity {
     /** Only Home may close the Activity; release() checkpoints even paused tracks. */
     private void exitFromHome() {
         stopPlaybackService();
-        super.onBackPressed();
+        finish();
     }
 
     private void stopPlaybackService() {
