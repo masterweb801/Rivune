@@ -55,6 +55,8 @@ public class VersionCheckWorker extends Worker {
                 }
             }
             if (latest.isEmpty() || apk == null || apk.isEmpty()) return Result.retry();
+            // Only ever offer a download hosted by this project's GitHub releases.
+            if (!apk.toLowerCase(Locale.ROOT).startsWith("https://github.com/masterweb801/rivune/releases/download/")) return Result.failure();
 
             Context context = getApplicationContext();
             String installed = context.getPackageManager()

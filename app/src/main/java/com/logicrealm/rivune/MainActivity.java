@@ -236,7 +236,8 @@ public class MainActivity extends ComponentActivity {
         details.setPadding(0, dp(18), 0, dp(22));
         panel.addView(details);
 
-        if (updateAvailable && apkUrl != null) {
+        if (updateAvailable && apkUrl != null
+                && apkUrl.toLowerCase(java.util.Locale.ROOT).startsWith("https://github.com/masterweb801/rivune/releases/download/")) {
             Button update = new Button(this);
             update.setText("Download latest APK");
             update.setOnClickListener(view -> {
@@ -619,7 +620,9 @@ public class MainActivity extends ComponentActivity {
             } else {
                 String first = pendingStartUrl != null ? pendingStartUrl : START_URL;
                 pendingStartUrl = null;
-                webView.loadUrl(first);
+                java.util.Map<String, String> startHeaders = new java.util.HashMap<>();
+                startHeaders.put("X-Rivune-App", "1");
+                webView.loadUrl(first, startHeaders);
             }
         } catch (RuntimeException error) {
             showStartupError(error);
@@ -987,7 +990,9 @@ public class MainActivity extends ComponentActivity {
             url.append("#p=").append(profile);
         }
         if (webView != null) {
-            webView.loadUrl(url.toString());
+            java.util.Map<String, String> headers = new java.util.HashMap<>();
+            headers.put("X-Rivune-App", "1");
+            webView.loadUrl(url.toString(), headers);
         } else {
             pendingStartUrl = url.toString();
         }
