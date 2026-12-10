@@ -96,7 +96,7 @@ public final class PlaybackService extends MediaSessionService {
                 // turn that into a playback error and an automatic skip.
                 .setConnectTimeoutMs(20_000)
                 .setReadTimeoutMs(30_000)
-                .setAllowCrossProtocolRedirects(true)
+                .setAllowCrossProtocolRedirects(false)
                 .setDefaultRequestProperties(requestHeaders);
         // The cookie is attached per request (not once at service creation), so
         // a long-lived service keeps working after the WebView refreshes it.
@@ -156,6 +156,12 @@ public final class PlaybackService extends MediaSessionService {
         @Override
         public MediaSession.ConnectionResult onConnect(
                 MediaSession session, MediaSession.ControllerInfo controller) {
+            // The service is exported for the system media UI; refuse other third-party apps.
+            if (!getPackageName().equals(controller.getPackageName())
+                    && !controller.isTrusted()
+                    && !session.isMediaNotificationController(controller)) {
+                return MediaSession.ConnectionResult.reject();
+            }
             SessionCommands commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
                     .buildUpon()
                     .add(new SessionCommand(ShuffleCoordinator.CMD_START, Bundle.EMPTY))
