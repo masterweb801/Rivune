@@ -237,7 +237,7 @@ public class MainActivity extends ComponentActivity {
         panel.addView(details);
 
         if (updateAvailable && apkUrl != null
-                && apkUrl.startsWith("https://github.com/masterweb801/Rivune/releases/download/")) {
+                && apkUrl.toLowerCase(java.util.Locale.ROOT).startsWith("https://github.com/masterweb801/rivune/releases/download/")) {
             Button update = new Button(this);
             update.setText("Download latest APK");
             update.setOnClickListener(view -> {
