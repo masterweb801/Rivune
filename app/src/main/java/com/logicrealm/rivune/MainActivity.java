@@ -328,7 +328,13 @@ public class MainActivity extends ComponentActivity {
                 }
             }
             view.setPadding(left, top, right, bottom);
-            return windowInsets;
+            // The native shell owns system-bar and cutout space. Consume the
+            // insets so the WebView (and its env(safe-area-inset-*)) does not
+            // reserve the same space a second time.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                return WindowInsets.CONSUMED;
+            }
+            return windowInsets.consumeSystemWindowInsets();
         });
         root.requestApplyInsets();
     }
