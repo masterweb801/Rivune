@@ -130,7 +130,6 @@ public class MainActivity extends ComponentActivity {
         applySafeAreaInsets();
         RivuneMessagingService.createNotificationChannels(this);
         FirebaseMessaging.getInstance().subscribeToTopic("rivune-updates");
-        FirebaseMessaging.getInstance().subscribeToTopic("rivune-fcm-test");
 
         scheduleVersionChecks();
         handleAuthIntent(getIntent());
