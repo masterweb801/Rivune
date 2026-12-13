@@ -422,6 +422,9 @@ public class MainActivity extends ComponentActivity {
                 connection.setReadTimeout(30000);
                 connection.setRequestProperty("User-Agent", "RIVUNE-Android-App");
                 connection.setRequestProperty("Accept", "application/octet-stream");
+
+                MessageDigest digest = MessageDigest.getInstance("SHA-256");
+                long total = 0L;
                 try {
                     int status = connection.getResponseCode();
                     String finalHost = connection.getURL().getHost();
@@ -438,8 +441,6 @@ public class MainActivity extends ComponentActivity {
                         throw new java.io.IOException("The APK is larger than the allowed download size.");
                     }
 
-                    MessageDigest digest = MessageDigest.getInstance("SHA-256");
-                    long total = 0L;
                     try (InputStream input = connection.getInputStream();
                          FileOutputStream output = new FileOutputStream(temporaryFile)) {
                         byte[] buffer = new byte[8192];
@@ -453,9 +454,10 @@ public class MainActivity extends ComponentActivity {
                             output.write(buffer, 0, count);
                         }
                         output.getFD().sync();
-                    } finally {
-                        connection.disconnect();
                     }
+                } finally {
+                    connection.disconnect();
+                }
 
                     StringBuilder actualHash = new StringBuilder(64);
                     for (byte value : digest.digest()) {
@@ -517,9 +519,6 @@ public class MainActivity extends ComponentActivity {
                             button.setText("Install verified update");
                         }
                     });
-                } catch (Exception error) {
-                    throw error;
-                }
             } catch (Exception error) {
                 if (temporaryFile != null && temporaryFile.exists()) temporaryFile.delete();
                 String reason = error.getMessage() == null
