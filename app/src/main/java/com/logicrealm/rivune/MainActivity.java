@@ -562,13 +562,10 @@ public class MainActivity extends ComponentActivity {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 android.graphics.Insets safe = windowInsets.getInsets(
                         WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-                android.graphics.Insets ime = windowInsets.getInsets(WindowInsets.Type.ime());
                 left = safe.left;
                 top = safe.top;
                 right = safe.right;
-                // Keep the WebView above the keyboard as well as the navigation bar.
-                // This is needed because the native shell consumes the insets below.
-                bottom = Math.max(safe.bottom, ime.bottom);
+                bottom = safe.bottom;
             } else {
                 left = windowInsets.getSystemWindowInsetLeft();
                 top = windowInsets.getSystemWindowInsetTop();
@@ -585,13 +582,7 @@ public class MainActivity extends ComponentActivity {
                 }
             }
             view.setPadding(left, top, right, bottom);
-            // The native shell applies system-bar, cutout, and IME insets to
-            // its own padding before consuming them. This keeps WebView content
-            // clear of the keyboard without double-applying safe-area spacing.
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                return WindowInsets.CONSUMED;
-            }
-            return windowInsets.consumeSystemWindowInsets();
+            return windowInsets;
         });
         root.requestApplyInsets();
     }
