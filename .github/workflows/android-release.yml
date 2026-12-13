@@ -80,6 +80,18 @@ jobs:
           }
           PREVIOUS=$(read_gradle_version "$PREVIOUS_SOURCE")
           PREVIOUS_CODE="${PREVIOUS%%|*}"
+          PREVIOUS_NAME="${PREVIOUS#*|}"
+
+          if [[ "$CURRENT_NAME" == "$PREVIOUS_NAME" ]]; then
+            echo "::error::versionName was not changed from the previous release ($PREVIOUS_TAG)."
+            echo "::error::Update versionName in app/build.gradle so it matches the new release tag $GITHUB_REF_NAME."
+            exit 1
+          fi
+
+          if [[ "V$CURRENT_NAME" != "$GITHUB_REF_NAME" ]]; then
+            echo "::error::Current versionName must match the new release tag and differ from the previous release."
+            exit 1
+          fi
 
           if [[ "$CURRENT_CODE" -le "$PREVIOUS_CODE" ]]; then
             echo "::error::versionCode was not incremented. Current: $CURRENT_CODE; previous release ($PREVIOUS_TAG): $PREVIOUS_CODE"
