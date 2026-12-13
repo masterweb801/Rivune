@@ -1,0 +1,48 @@
+name: Android Dev Build
+
+on:
+  push:
+    branches:
+      - dev
+    paths:
+      - 'app/**'
+      - '*.gradle'
+      - 'settings.gradle'
+      - '.github/workflows/android-dev-build.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-dev-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Compile Android debug variant
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out dev
+        uses: actions/checkout@v7
+        with:
+          ref: dev
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          accept-android-sdk-licenses: true
+          log-accepted-android-sdk-licenses: false
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+
+      - name: Compile debug APK
+        run: gradle --no-daemon assembleDebug
