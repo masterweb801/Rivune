@@ -120,6 +120,7 @@ public class MainActivity extends ComponentActivity {
     private final BroadcastReceiver updateReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             if (ACTION_UPDATE_AVAILABLE.equals(intent.getAction())) {
+                refreshRemoteConfig();
                 boolean stillBlocked = showSavedMandatoryUpdate();
                 if (!stillBlocked && webView == null && root != null) openRivune();
             }
@@ -181,6 +182,8 @@ public class MainActivity extends ComponentActivity {
             if (!config.areUpdatesEnabled()) {
                 prefs.edit().putBoolean(PREF_REMOTE_UPDATE_REQUIRED, false)
                         .putLong(PREF_REMOTE_REQUIRED_VERSION_CODE, 0L)
+                        .remove(PREF_REMOTE_REQUIRED_VERSION)
+                        .remove(PREF_REMOTE_APK_URL)
                         .remove(PREF_REMOTE_APK_SHA256).apply();
                 showSavedMandatoryUpdate();
                 return;
