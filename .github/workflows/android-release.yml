@@ -77,9 +77,19 @@ jobs:
           test -n "$RIVUNE_KEY_PASSWORD"
           gradle --no-daemon clean assembleRelease
 
+      - name: Generate APK SHA-256 checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd app/build/outputs/apk/release
+          sha256sum app-release.apk | awk '{print $1}' > app-release.apk.sha256
+          test -s app-release.apk.sha256
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           name: RIVUNE ${{ github.ref_name }}
           generate_release_notes: true
-          files: app/build/outputs/apk/release/app-release.apk
+          files: |
+            app/build/outputs/apk/release/app-release.apk
+            app/build/outputs/apk/release/app-release.apk.sha256
