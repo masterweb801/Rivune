@@ -4,6 +4,7 @@ import android.content.Context;
 
 import com.google.firebase.remoteconfig.FirebaseRemoteConfig;
 import com.google.firebase.remoteconfig.FirebaseRemoteConfigSettings;
+import com.google.android.gms.tasks.Tasks;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -39,6 +40,7 @@ public final class RivuneRemoteConfig {
                 new FirebaseRemoteConfigSettings.Builder()
                         .setMinimumFetchIntervalInSeconds(FETCH_INTERVAL_SECONDS)
                         .build();
+        // Defaults and fetch settings are also applied immediately before every fetch.
         remoteConfig.setConfigSettingsAsync(settings);
         remoteConfig.setDefaultsAsync(defaultParameters());
     }
@@ -66,7 +68,14 @@ public final class RivuneRemoteConfig {
     /** Fetch and activate the latest published template when permitted. */
     public void fetchAndActivate(
             FetchListener listener) {
-        remoteConfig.fetchAndActivate()
+        Tasks.whenAll(
+                remoteConfig.setConfigSettingsAsync(
+                        new FirebaseRemoteConfigSettings.Builder()
+                                .setMinimumFetchIntervalInSeconds(FETCH_INTERVAL_SECONDS)
+                                .build()
+                ),
+                remoteConfig.setDefaultsAsync(defaultParameters())
+        ).continueWithTask(task -> remoteConfig.fetchAndActivate())
                 .addOnCompleteListener(task -> {
                     if (listener != null) {
                         listener.onComplete(task.isSuccessful());
