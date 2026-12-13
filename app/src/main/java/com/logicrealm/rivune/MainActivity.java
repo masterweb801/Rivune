@@ -90,6 +90,10 @@ public class MainActivity extends ComponentActivity {
     private static final String PREF_APK_URL = "latest_apk_url";
     private static final String PREF_UPDATE_REQUIRED = "update_required";
     private static final String PREF_REQUIRED_VERSION = "required_version";
+    private static final String PREF_REMOTE_UPDATE_REQUIRED = "remote_update_required";
+    private static final String PREF_REMOTE_REQUIRED_VERSION_CODE = "remote_required_version_code";
+    private static final String PREF_REMOTE_REQUIRED_VERSION = "remote_required_version";
+    private static final String PREF_REMOTE_APK_URL = "remote_apk_url";
     private static final String PREF_REQUIRED_APK_URL = "required_apk_url";
     private static final String PREF_INITIAL_WORK_SCHEDULED = "initial_work_scheduled";
     private static final String ACTION_UPDATE_AVAILABLE = "com.logicrealm.rivune.UPDATE_AVAILABLE";
@@ -132,6 +136,7 @@ public class MainActivity extends ComponentActivity {
         FirebaseMessaging.getInstance().subscribeToTopic("rivune-updates");
 
         scheduleVersionChecks();
+        refreshRemoteConfig();
         handleAuthIntent(getIntent());
         if (!showSavedMandatoryUpdate()) openRivune();
     }
@@ -155,22 +160,95 @@ public class MainActivity extends ComponentActivity {
         }
     }
 
+    /**
+     * Fetch the published Remote Config policy without blocking app startup.
+     * The console switch remains the master enable/disable control.
+     */
+    private void refreshRemoteConfig() {
+        RivuneRemoteConfig.getInstance(getApplicationContext()).fetchAndActivate(success -> {
+            if (!success) return;
+            RivuneRemoteConfig config = RivuneRemoteConfig.getInstance(getApplicationContext());
+            SharedPreferences prefs = getSharedPreferences(UPDATE_PREFS, MODE_PRIVATE);
+            if (!config.areUpdatesEnabled()) {
+                prefs.edit().putBoolean(PREF_REMOTE_UPDATE_REQUIRED, false)
+                        .putLong(PREF_REMOTE_REQUIRED_VERSION_CODE, 0L).apply();
+                showSavedMandatoryUpdate();
+                return;
+            }
+
+            long requiredCode = Math.max(
+                    config.getMinimumSupportedVersionCode(),
+                    config.getRequiredVersionCode()
+            );
+            try {
+                android.content.pm.PackageInfo packageInfo =
+                        getPackageManager().getPackageInfo(getPackageName(), 0);
+                long installedCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                        ? packageInfo.getLongVersionCode() : packageInfo.versionCode;
+                boolean required = requiredCode > 0L && installedCode < requiredCode;
+                SharedPreferences.Editor edit = prefs.edit()
+                        .putBoolean(PREF_REMOTE_UPDATE_REQUIRED, required)
+                        .putLong(PREF_REMOTE_REQUIRED_VERSION_CODE, required ? requiredCode : 0L);
+                if (required) {
+                    String versionName = config.getLatestVersionName();
+                    if (versionName == null || versionName.trim().isEmpty()) {
+                        versionName = "version code " + requiredCode;
+                    }
+                    edit.putString(PREF_REMOTE_REQUIRED_VERSION, versionName)
+                            .putString(PREF_REMOTE_APK_URL, config.getApkUrl());
+                } else {
+                    edit.remove(PREF_REMOTE_REQUIRED_VERSION).remove(PREF_REMOTE_APK_URL);
+                }
+                edit.apply();
+                showSavedMandatoryUpdate();
+            } catch (Exception ignored) {
+                // A failed local version read must not silently change the saved policy.
+            }
+        });
+    }
+
     /** A detected mandatory update remains enforced across app restarts. */
     private boolean showSavedMandatoryUpdate() {
         SharedPreferences prefs = getSharedPreferences(UPDATE_PREFS, MODE_PRIVATE);
-        if (!prefs.getBoolean(PREF_UPDATE_REQUIRED, false)) return false;
-        String requiredVersion = prefs.getString(PREF_REQUIRED_VERSION, "");
-        String apkUrl = prefs.getString(PREF_REQUIRED_APK_URL, "");
+        boolean fcmOrGitHubRequired = prefs.getBoolean(PREF_UPDATE_REQUIRED, false);
+        boolean remoteRequired = prefs.getBoolean(PREF_REMOTE_UPDATE_REQUIRED, false);
+        if (!fcmOrGitHubRequired && !remoteRequired) return false;
+        String requiredVersion = remoteRequired
+                ? prefs.getString(PREF_REMOTE_REQUIRED_VERSION, "")
+                : prefs.getString(PREF_REQUIRED_VERSION, "");
+        String apkUrl = remoteRequired
+                ? prefs.getString(PREF_REMOTE_APK_URL, "")
+                : prefs.getString(PREF_REQUIRED_APK_URL, "");
         try {
-            String installed = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-            if (requiredVersion == null || requiredVersion.isEmpty()
-                    || compareVersions(installed, requiredVersion) >= 0) {
-                prefs.edit().putBoolean(PREF_UPDATE_REQUIRED, false)
-                        .remove(PREF_REQUIRED_VERSION).remove(PREF_REQUIRED_APK_URL).apply();
+            android.content.pm.PackageInfo packageInfo =
+                    getPackageManager().getPackageInfo(getPackageName(), 0);
+            long installedCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                    ? packageInfo.getLongVersionCode() : packageInfo.versionCode;
+            long remoteRequiredCode = prefs.getLong(PREF_REMOTE_REQUIRED_VERSION_CODE, 0L);
+            boolean remoteStillRequired = remoteRequired
+                    && remoteRequiredCode > 0L && installedCode < remoteRequiredCode;
+            boolean legacyStillRequired = fcmOrGitHubRequired
+                    && requiredVersion != null && !requiredVersion.isEmpty()
+                    && compareVersions(packageInfo.versionName, requiredVersion) < 0;
+            if (!remoteStillRequired && !legacyStillRequired) {
+                SharedPreferences.Editor edit = prefs.edit()
+                        .putBoolean(PREF_REMOTE_UPDATE_REQUIRED, false)
+                        .putLong(PREF_REMOTE_REQUIRED_VERSION_CODE, 0L)
+                        .remove(PREF_REMOTE_REQUIRED_VERSION).remove(PREF_REMOTE_APK_URL);
+                if (!legacyStillRequired) {
+                    edit.putBoolean(PREF_UPDATE_REQUIRED, false)
+                            .remove(PREF_REQUIRED_VERSION).remove(PREF_REQUIRED_APK_URL);
+                }
+                edit.apply();
                 return false;
             }
-            showVersionGate("A required RIVUNE update is available. Update to version "
-                    + requiredVersion + " to continue.", true, apkUrl);
+            if (remoteStillRequired) {
+                showVersionGate("A required RIVUNE update is available. Update to "
+                        + requiredVersion + " to continue.", true, apkUrl);
+            } else {
+                showVersionGate("A required RIVUNE update is available. Update to version "
+                        + requiredVersion + " to continue.", true, apkUrl);
+            }
             return true;
         } catch (Exception error) {
             showVersionGate("A required RIVUNE update is available. Please update to continue.",
