@@ -13,8 +13,8 @@ import java.util.Map;
  * Centralized Firebase Remote Config access for RIVUNE.
  *
  * Safe defaults intentionally keep Remote Config update enforcement disabled.
- * FCM and GitHub release checks remain independent update signals until the
- * native update gate is integrated with these values.
+ * MainActivity and VersionCheckWorker consume the same published policy while
+ * FCM and GitHub Releases remain independent fallback update signals.
  */
 public final class RivuneRemoteConfig {
     private static final long FETCH_INTERVAL_SECONDS = 60L * 60L;
