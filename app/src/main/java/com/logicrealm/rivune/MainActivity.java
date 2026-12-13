@@ -119,7 +119,10 @@ public class MainActivity extends ComponentActivity {
     private View offlineView;
     private final BroadcastReceiver updateReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
-            if (ACTION_UPDATE_AVAILABLE.equals(intent.getAction())) showSavedMandatoryUpdate();
+            if (ACTION_UPDATE_AVAILABLE.equals(intent.getAction())) {
+                boolean stillBlocked = showSavedMandatoryUpdate();
+                if (!stillBlocked && webView == null && root != null) openRivune();
+            }
         }
     };
 
@@ -214,6 +217,16 @@ public class MainActivity extends ComponentActivity {
                 // A failed local version read must not silently change the saved policy.
             }
         });
+    }
+
+    /** Queue an immediate retry without changing the daily periodic schedule. */
+    private void enqueueImmediateVersionCheck() {
+        Constraints constraints = new Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED).build();
+        OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(VersionCheckWorker.class)
+                .setConstraints(constraints).build();
+        WorkManager.getInstance(this).enqueueUniqueWork(
+                "rivune-manual-version-check", ExistingWorkPolicy.REPLACE, request);
     }
 
     /** A detected mandatory update remains enforced across app restarts. */
@@ -359,10 +372,7 @@ public class MainActivity extends ComponentActivity {
                 retry.setEnabled(false);
                 details.setText("Checking the latest update policy…");
                 refreshRemoteConfig();
-                scheduleVersionChecks();
-                mainHandler.postDelayed(() -> {
-                    if (!isFinishing() && !isDestroyed()) showSavedMandatoryUpdate();
-                }, 1800L);
+                enqueueImmediateVersionCheck();
             });
             panel.addView(retry);
         }
