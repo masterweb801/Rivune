@@ -100,6 +100,7 @@ public class MainActivity extends ComponentActivity {
     private static final String PREF_REMOTE_APK_URL = "remote_apk_url";
     private static final String PREF_REMOTE_APK_SHA256 = "remote_apk_sha256";
     private static final String PREF_REQUIRED_APK_URL = "required_apk_url";
+    private static final String PREF_REQUIRED_APK_SHA256 = "required_apk_sha256";
     private static final String PREF_INITIAL_WORK_SCHEDULED = "initial_work_scheduled";
     private static final String ACTION_UPDATE_AVAILABLE = "com.logicrealm.rivune.UPDATE_AVAILABLE";
     private static final long UPDATE_CHECK_INTERVAL_MS = 24L * 60L * 60L * 1000L;
@@ -269,12 +270,13 @@ public class MainActivity extends ComponentActivity {
             String requiredVersion = remoteStillRequired ? remoteVersion : legacyVersion;
             String apkUrl = remoteStillRequired ? remoteApk : legacyApk;
             String apkSha256 = remoteStillRequired
-                    ? prefs.getString(PREF_REMOTE_APK_SHA256, "") : "";
+                    ? prefs.getString(PREF_REMOTE_APK_SHA256, "")
+                    : prefs.getString(PREF_REQUIRED_APK_SHA256, "");
             if (remoteStillRequired && legacyStillRequired
                     && compareVersions(legacyVersion, remoteVersion) > 0) {
                 requiredVersion = legacyVersion;
                 apkUrl = legacyApk;
-                apkSha256 = "";
+                apkSha256 = prefs.getString(PREF_REQUIRED_APK_SHA256, "");
             }
             if (requiredVersion == null || requiredVersion.trim().isEmpty()) {
                 requiredVersion = remoteStillRequired
@@ -285,7 +287,8 @@ public class MainActivity extends ComponentActivity {
             return true;
         } catch (Exception error) {
             String apkSha256 = remoteRequired
-                    ? prefs.getString(PREF_REMOTE_APK_SHA256, "") : "";
+                    ? prefs.getString(PREF_REMOTE_APK_SHA256, "")
+                    : prefs.getString(PREF_REQUIRED_APK_SHA256, "");
             showVersionGate("A required RIVUNE update is available. Please update to continue.",
                     true, remoteRequired ? remoteApk : legacyApk, apkSha256);
             return true;
