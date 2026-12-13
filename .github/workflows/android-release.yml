@@ -93,3 +93,29 @@ jobs:
           files: |
             app/build/outputs/apk/release/app-release.apk
             app/build/outputs/apk/release/app-release.apk.sha256
+
+      - name: Authenticate to Firebase Remote Config
+        id: firebase-auth
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_FCM_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/firebase.remoteconfig
+
+      - name: Publish release metadata to Firebase Remote Config
+        env:
+          ACCESS_TOKEN: ${{ steps.firebase-auth.outputs.access_token }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION_CODE=$(sed -n "s/^[[:space:]]*versionCode[[:space:]]*\\([0-9][0-9]*\\).*/\\1/p" app/build.gradle | head -n 1)
+          VERSION_NAME=$(sed -n "s/^[[:space:]]*versionName[[:space:]]*['\\"]\\([^'\\"]*\\)['\\"].*/\\1/p" app/build.gradle | head -n 1)
+          APK_SHA256=$(cat app/build/outputs/apk/release/app-release.apk.sha256)
+          APK_URL="https://github.com/masterweb801/Rivune/releases/download/${GITHUB_REF_NAME}/app-release.apk"
+          RELEASE_NOTES=$(gh release view "$GITHUB_REF_NAME" --repo masterweb801/Rivune --json body --jq .body)
+          test -n "$VERSION_CODE"
+          test -n "$VERSION_NAME"
+          test -n "$RELEASE_NOTES"
+          VERSION_CODE="$VERSION_CODE" VERSION_NAME="$VERSION_NAME" APK_URL="$APK_URL" APK_SHA256="$APK_SHA256" RELEASE_NOTES="$RELEASE_NOTES" \
+            bash .github/scripts/publish-remote-config.sh
