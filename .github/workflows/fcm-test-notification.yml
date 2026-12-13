@@ -1,6 +1,11 @@
 name: RIVUNE FCM Test Notification
 
 on:
+  push:
+    branches:
+      - dev
+    paths:
+      - ".github/fcm-test-message.json"
   workflow_dispatch:
     inputs:
       title:
@@ -37,9 +42,16 @@ jobs:
         env:
           TITLE: ${{ inputs.title }}
           BODY: ${{ inputs.body }}
+          EVENT_NAME: ${{ github.event_name }}
         shell: bash
         run: |
           set -euo pipefail
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            TITLE="$(jq -r '.title' .github/fcm-test-message.json)"
+            BODY="$(jq -r '.body' .github/fcm-test-message.json)"
+          fi
+          test -n "$TITLE"
+          test -n "$BODY"
           ACCESS_TOKEN="$(gcloud auth print-access-token)"
           jq -n \
             --arg title "$TITLE" \
