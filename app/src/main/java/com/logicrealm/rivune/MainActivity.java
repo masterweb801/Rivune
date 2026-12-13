@@ -94,6 +94,7 @@ public class MainActivity extends ComponentActivity {
     private static final String PREF_REMOTE_REQUIRED_VERSION_CODE = "remote_required_version_code";
     private static final String PREF_REMOTE_REQUIRED_VERSION = "remote_required_version";
     private static final String PREF_REMOTE_APK_URL = "remote_apk_url";
+    private static final String PREF_REMOTE_APK_SHA256 = "remote_apk_sha256";
     private static final String PREF_REQUIRED_APK_URL = "required_apk_url";
     private static final String PREF_INITIAL_WORK_SCHEDULED = "initial_work_scheduled";
     private static final String ACTION_UPDATE_AVAILABLE = "com.logicrealm.rivune.UPDATE_AVAILABLE";
@@ -171,14 +172,15 @@ public class MainActivity extends ComponentActivity {
             SharedPreferences prefs = getSharedPreferences(UPDATE_PREFS, MODE_PRIVATE);
             if (!config.areUpdatesEnabled()) {
                 prefs.edit().putBoolean(PREF_REMOTE_UPDATE_REQUIRED, false)
-                        .putLong(PREF_REMOTE_REQUIRED_VERSION_CODE, 0L).apply();
+                        .putLong(PREF_REMOTE_REQUIRED_VERSION_CODE, 0L)
+                        .remove(PREF_REMOTE_APK_SHA256).apply();
                 showSavedMandatoryUpdate();
                 return;
             }
 
             long requiredCode = Math.max(
                     config.getMinimumSupportedVersionCode(),
-                    config.getRequiredVersionCode()
+                    Math.max(config.getRequiredVersionCode(), config.getLatestVersionCode())
             );
             try {
                 android.content.pm.PackageInfo packageInfo =
@@ -195,9 +197,11 @@ public class MainActivity extends ComponentActivity {
                         versionName = "version code " + requiredCode;
                     }
                     edit.putString(PREF_REMOTE_REQUIRED_VERSION, versionName)
-                            .putString(PREF_REMOTE_APK_URL, config.getApkUrl());
+                            .putString(PREF_REMOTE_APK_URL, config.getApkUrl())
+                            .putString(PREF_REMOTE_APK_SHA256, config.getApkSha256());
                 } else {
-                    edit.remove(PREF_REMOTE_REQUIRED_VERSION).remove(PREF_REMOTE_APK_URL);
+                    edit.remove(PREF_REMOTE_REQUIRED_VERSION).remove(PREF_REMOTE_APK_URL)
+                            .remove(PREF_REMOTE_APK_SHA256);
                 }
                 edit.apply();
                 showSavedMandatoryUpdate();
