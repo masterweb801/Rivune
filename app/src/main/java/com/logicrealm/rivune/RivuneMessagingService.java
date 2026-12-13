@@ -112,10 +112,9 @@ public class RivuneMessagingService extends FirebaseMessagingService {
             if (!savedApkUrl.toLowerCase(java.util.Locale.ROOT).startsWith(APK_PREFIX)) {
                 savedApkUrl = "";
             }
-            if (apkUrl.isEmpty()) apkUrl = savedApkUrl;
-            if (apkSha256.isEmpty()) {
-                apkSha256 = clean(prefs.getString(PREF_REQUIRED_APK_SHA256, ""));
-            }
+            // Keep the URL and checksum paired with the stricter saved version.
+            apkUrl = savedApkUrl;
+            apkSha256 = clean(prefs.getString(PREF_REQUIRED_APK_SHA256, ""));
         }
 
         try {
