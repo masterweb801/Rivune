@@ -48,13 +48,13 @@ jobs:
           read_gradle_version() {
             local source="$1"
             local code name
-            code=$(printf '%s\\n' "$source" | sed -n "s/^[[:space:]]*versionCode[[:space:]]\\+\\([0-9][0-9]*\\).*/\\1/p" | head -n 1)
-            name=$(printf '%s\\n' "$source" | sed -n "s/^[[:space:]]*versionName[[:space:]]*['\\"]\\([^'\\"]*\\)['\\"].*/\\1/p" | head -n 1)
+            code=$(printf '%s\n' "$source" | sed -n "s/^[[:space:]]*versionCode[[:space:]]\+\([0-9][0-9]*\).*/\1/p" | head -n 1)
+            name=$(printf '%s\n' "$source" | sed -n "s/^[[:space:]]*versionName[[:space:]]*['\"]\([^'\"]*\)['\"].*/\1/p" | head -n 1)
             if [[ -z "$code" || -z "$name" ]]; then
               echo "::error::Could not read versionCode and versionName from app/build.gradle"
               return 1
             fi
-            printf '%s|%s\\n' "$code" "$name"
+            printf '%s|%s\n' "$code" "$name"
           }
 
           CURRENT=$(read_gradle_version "$(cat app/build.gradle)")
@@ -80,7 +80,6 @@ jobs:
           }
           PREVIOUS=$(read_gradle_version "$PREVIOUS_SOURCE")
           PREVIOUS_CODE="${PREVIOUS%%|*}"
-          PREVIOUS_NAME="${PREVIOUS#*|}"
 
           if [[ "$CURRENT_CODE" -le "$PREVIOUS_CODE" ]]; then
             echo "::error::versionCode was not incremented. Current: $CURRENT_CODE; previous release ($PREVIOUS_TAG): $PREVIOUS_CODE"
@@ -88,7 +87,7 @@ jobs:
             exit 1
           fi
 
-          if [[ "$(printf '%s\\n' "$PREVIOUS_TAG" "$GITHUB_REF_NAME" | sort -V | tail -n 1)" != "$GITHUB_REF_NAME" ]]; then
+          if [[ "$(printf '%s\n' "$PREVIOUS_TAG" "$GITHUB_REF_NAME" | sort -V | tail -n 1)" != "$GITHUB_REF_NAME" ]]; then
             echo "::error::Release version $GITHUB_REF_NAME is not newer than previous release $PREVIOUS_TAG"
             exit 1
           fi
