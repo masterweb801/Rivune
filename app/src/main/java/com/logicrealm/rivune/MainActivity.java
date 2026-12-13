@@ -1276,7 +1276,8 @@ public class MainActivity extends ComponentActivity {
         if (webView != null) webView.onResume();
         // The page may have been frozen while backgrounded; resync it with the service.
         if (playbackBridge != null) playbackBridge.onResume();
-        showSavedMandatoryUpdate();
+        boolean stillBlocked = showSavedMandatoryUpdate();
+        if (!stillBlocked && webView == null && root != null) openRivune();
     }
 
     @Override
