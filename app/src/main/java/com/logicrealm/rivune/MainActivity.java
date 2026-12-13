@@ -43,6 +43,8 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.google.firebase.messaging.FirebaseMessaging;
+
 import androidx.work.Constraints;
 import androidx.work.ExistingPeriodicWorkPolicy;
 import androidx.work.ExistingWorkPolicy;
@@ -126,6 +128,8 @@ public class MainActivity extends ComponentActivity {
         root.setClipToPadding(false);
         setContentView(root);
         applySafeAreaInsets();
+        RivuneMessagingService.createNotificationChannels(this);
+        FirebaseMessaging.getInstance().subscribeToTopic("rivune-updates");
 
         scheduleVersionChecks();
         handleAuthIntent(getIntent());
@@ -587,6 +591,7 @@ public class MainActivity extends ComponentActivity {
                     if (playbackBridge != null) playbackBridge.onPageFinished(url);
                     if (isTrustedUrl(url)) {
                         splashPageLoaded = true;
+                        requestNotificationPermissionIfNeeded();
                         hideSplashScreen();
                     }
                 }
@@ -654,6 +659,17 @@ public class MainActivity extends ComponentActivity {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
         ));
+    }
+
+    private void requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return;
+        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED) return;
+        SharedPreferences prefs = getSharedPreferences("rivune_notifications", MODE_PRIVATE);
+        if (prefs.getBoolean("permission_prompted", false)) return;
+        prefs.edit().putBoolean("permission_prompted", true).apply();
+        requestPermissions(
+                new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 7101);
     }
 
     private boolean isNetworkAvailable() {
