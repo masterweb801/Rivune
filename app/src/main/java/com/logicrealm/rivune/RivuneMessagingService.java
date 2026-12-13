@@ -24,6 +24,7 @@ public class RivuneMessagingService extends FirebaseMessagingService {
     private static final String PREF_UPDATE_REQUIRED = "update_required";
     private static final String PREF_REQUIRED_VERSION = "required_version";
     private static final String PREF_REQUIRED_APK_URL = "required_apk_url";
+    private static final String PREF_REQUIRED_APK_SHA256 = "required_apk_sha256";
     private static final String UPDATE_TOPIC = "rivune-updates";
     private static final Pattern VERSION_PATTERN = Pattern.compile("^[vV]?\\d+(?:\\.\\d+)*$");
     private static final String APK_PREFIX =
@@ -98,6 +99,8 @@ public class RivuneMessagingService extends FirebaseMessagingService {
         String requiredVersion = incomingVersion;
         String apkUrl = clean(data.get("apk_url"));
         if (!apkUrl.toLowerCase(java.util.Locale.ROOT).startsWith(APK_PREFIX)) apkUrl = "";
+        String apkSha256 = clean(data.get("apk_sha256"));
+        if (!Pattern.matches("(?i)^[a-f0-9]{64}$", apkSha256)) apkSha256 = "";
 
         // FCM messages can arrive late or out of order. Never let an older
         // message lower an already-persisted minimum supported version.
@@ -110,6 +113,9 @@ public class RivuneMessagingService extends FirebaseMessagingService {
                 savedApkUrl = "";
             }
             if (apkUrl.isEmpty()) apkUrl = savedApkUrl;
+            if (apkSha256.isEmpty()) {
+                apkSha256 = clean(prefs.getString(PREF_REQUIRED_APK_SHA256, ""));
+            }
         }
 
         try {
@@ -117,7 +123,8 @@ public class RivuneMessagingService extends FirebaseMessagingService {
             String installedVersion = info.versionName == null ? "" : info.versionName;
             if (compareVersions(installedVersion, requiredVersion) >= 0) {
                 prefs.edit().putBoolean(PREF_UPDATE_REQUIRED, false)
-                        .remove(PREF_REQUIRED_VERSION).remove(PREF_REQUIRED_APK_URL).apply();
+                        .remove(PREF_REQUIRED_VERSION).remove(PREF_REQUIRED_APK_URL)
+                        .remove(PREF_REQUIRED_APK_SHA256).apply();
                 return false;
             }
         } catch (Exception ignored) {
@@ -128,6 +135,7 @@ public class RivuneMessagingService extends FirebaseMessagingService {
                 .putBoolean(PREF_UPDATE_REQUIRED, true)
                 .putString(PREF_REQUIRED_VERSION, requiredVersion)
                 .putString(PREF_REQUIRED_APK_URL, apkUrl)
+                .putString(PREF_REQUIRED_APK_SHA256, apkSha256)
                 .apply();
         return true;
     }
