@@ -48,52 +48,60 @@ public class VersionCheckWorker extends Worker {
             long installedCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
                     ? packageInfo.getLongVersionCode() : packageInfo.versionCode;
 
-            // Remote Config is the policy source. Use its last activated values if
-            // the network fetch fails, so a previously received mandatory policy survives.
+            // Remote Config is the policy source. If a refresh fails, retain
+            // the last policy saved on this device instead of clearing its gate.
             RivuneRemoteConfig remote = RivuneRemoteConfig.getInstance(context);
+            boolean remoteFetchSucceeded = true;
             try {
                 remote.fetchAndActivateBlocking();
             } catch (Exception ignored) {
-                // Continue with the last activated template and GitHub fallback.
+                remoteFetchSucceeded = false;
             }
 
-            boolean updatesEnabled = remote.areUpdatesEnabled();
-            long remoteThreshold = 0L;
             String remoteVersionName = "";
             String remoteApk = "";
             String remoteSha256 = "";
+            long remoteThreshold = 0L;
 
-            if (updatesEnabled) {
-                remoteThreshold = Math.max(
-                        remote.getMinimumSupportedVersionCode(),
-                        Math.max(remote.getRequiredVersionCode(), remote.getLatestVersionCode())
-                );
-                remoteVersionName = clean(remote.getLatestVersionName());
-                remoteApk = clean(remote.getApkUrl());
-                remoteSha256 = clean(remote.getApkSha256());
+            if (remoteFetchSucceeded) {
+                boolean updatesEnabled = remote.areUpdatesEnabled();
+                if (updatesEnabled) {
+                    remoteThreshold = Math.max(
+                            remote.getMinimumSupportedVersionCode(),
+                            Math.max(remote.getRequiredVersionCode(), remote.getLatestVersionCode())
+                    );
+                    remoteVersionName = clean(remote.getLatestVersionName());
+                    remoteApk = clean(remote.getApkUrl());
+                    remoteSha256 = clean(remote.getApkSha256());
 
-                if (!isTrustedApkUrl(remoteApk)) remoteApk = "";
-                if (!SHA256.matcher(remoteSha256).matches()) remoteSha256 = "";
-
-                remoteRequired = remoteThreshold > 0L && installedCode < remoteThreshold;
-            }
-
-            SharedPreferences.Editor remoteEdit = prefs.edit()
-                    .putBoolean("remote_update_required", remoteRequired)
-                    .putLong("remote_required_version_code", remoteRequired ? remoteThreshold : 0L);
-            if (remoteRequired) {
-                if (remoteVersionName.isEmpty()) {
-                    remoteVersionName = "version code " + remoteThreshold;
+                    if (!isTrustedApkUrl(remoteApk)) remoteApk = "";
+                    if (!SHA256.matcher(remoteSha256).matches()) remoteSha256 = "";
+                    remoteRequired = remoteThreshold > 0L && installedCode < remoteThreshold;
                 }
-                remoteEdit.putString("remote_required_version", remoteVersionName)
-                        .putString("remote_apk_url", remoteApk)
-                        .putString("remote_apk_sha256", remoteSha256);
+
+                SharedPreferences.Editor remoteEdit = prefs.edit()
+                        .putBoolean("remote_update_required", remoteRequired)
+                        .putLong("remote_required_version_code", remoteRequired ? remoteThreshold : 0L);
+                if (remoteRequired) {
+                    if (remoteVersionName.isEmpty()) {
+                        remoteVersionName = "version code " + remoteThreshold;
+                    }
+                    remoteEdit.putString("remote_required_version", remoteVersionName)
+                            .putString("remote_apk_url", remoteApk)
+                            .putString("remote_apk_sha256", remoteSha256);
+                } else {
+                    remoteEdit.remove("remote_required_version")
+                            .remove("remote_apk_url")
+                            .remove("remote_apk_sha256");
+                }
+                remoteEdit.apply();
             } else {
-                remoteEdit.remove("remote_required_version")
-                        .remove("remote_apk_url")
-                        .remove("remote_apk_sha256");
+                remoteRequired = prefs.getBoolean("remote_update_required", false);
+                remoteThreshold = prefs.getLong("remote_required_version_code", 0L);
+                remoteVersionName = prefs.getString("remote_required_version", "");
+                remoteApk = prefs.getString("remote_apk_url", "");
+                remoteSha256 = prefs.getString("remote_apk_sha256", "");
             }
-            remoteEdit.apply();
 
             // Keep GitHub Releases as a public fallback and retain the existing
             // FCM requirement handling for devices that have received a push.
