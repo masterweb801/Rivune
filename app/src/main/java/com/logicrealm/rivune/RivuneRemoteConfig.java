@@ -65,7 +65,7 @@ public final class RivuneRemoteConfig {
 
     /** Fetch and activate the latest published template when permitted. */
     public void fetchAndActivate(
-            FirebaseRemoteConfig.OnUpdateListener listener) {
+            FetchListener listener) {
         remoteConfig.fetchAndActivate()
                 .addOnCompleteListener(task -> {
                     if (listener != null) {
