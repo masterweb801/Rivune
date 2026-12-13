@@ -19,7 +19,8 @@ on:
         default: This is a test push notification. No app update is required.
         type: string
 
-permissions: {}
+permissions:
+  contents: read
 
 concurrency:
   group: rivune-fcm-test
@@ -30,6 +31,11 @@ jobs:
     name: Send authenticated FCM test message
     runs-on: ubuntu-latest
     steps:
+      - name: Check out dev test message
+        uses: actions/checkout@v7
+        with:
+          ref: dev
+
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v2
         with:
