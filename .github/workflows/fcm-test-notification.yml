@@ -33,7 +33,7 @@ jobs:
       - name: Set up Google Cloud SDK
         uses: google-github-actions/setup-gcloud@v2
 
-      - name: Send data-only test message to RIVUNE update-test topic
+      - name: Send data-only test message to isolated RIVUNE FCM test topic
         env:
           TITLE: ${{ inputs.title }}
           BODY: ${{ inputs.body }}
@@ -46,7 +46,7 @@ jobs:
             --arg body "$BODY" \
             '{
               message: {
-                topic: "rivune-updates",
+                topic: "rivune-fcm-test",
                 data: {
                   type: "test",
                   category: "general",
