@@ -5,7 +5,7 @@ on:
     branches:
       - dev
     paths:
-      - ".github/fcm-test-message.json"
+      - ".github/workflows/fcm-test-notification.yml"
   workflow_dispatch:
     inputs:
       title:
@@ -31,11 +31,6 @@ jobs:
     name: Send authenticated FCM test message
     runs-on: ubuntu-latest
     steps:
-      - name: Check out dev test message
-        uses: actions/checkout@v7
-        with:
-          ref: dev
-
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v2
         with:
@@ -53,8 +48,8 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$EVENT_NAME" == "push" ]]; then
-            TITLE="$(jq -r '.title' .github/fcm-test-message.json)"
-            BODY="$(jq -r '.body' .github/fcm-test-message.json)"
+            TITLE="RIVUNE test notification"
+            BODY="FCM delivery test. No app update is required."
           fi
           test -n "$TITLE"
           test -n "$BODY"
