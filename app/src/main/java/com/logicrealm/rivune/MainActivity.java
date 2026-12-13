@@ -213,46 +213,51 @@ public class MainActivity extends ComponentActivity {
         boolean fcmOrGitHubRequired = prefs.getBoolean(PREF_UPDATE_REQUIRED, false);
         boolean remoteRequired = prefs.getBoolean(PREF_REMOTE_UPDATE_REQUIRED, false);
         if (!fcmOrGitHubRequired && !remoteRequired) return false;
-        String requiredVersion = remoteRequired
-                ? prefs.getString(PREF_REMOTE_REQUIRED_VERSION, "")
-                : prefs.getString(PREF_REQUIRED_VERSION, "");
-        String apkUrl = remoteRequired
-                ? prefs.getString(PREF_REMOTE_APK_URL, "")
-                : prefs.getString(PREF_REQUIRED_APK_URL, "");
+
+        String legacyVersion = prefs.getString(PREF_REQUIRED_VERSION, "");
+        String remoteVersion = prefs.getString(PREF_REMOTE_REQUIRED_VERSION, "");
+        String legacyApk = prefs.getString(PREF_REQUIRED_APK_URL, "");
+        String remoteApk = prefs.getString(PREF_REMOTE_APK_URL, "");
         try {
             android.content.pm.PackageInfo packageInfo =
                     getPackageManager().getPackageInfo(getPackageName(), 0);
             long installedCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
                     ? packageInfo.getLongVersionCode() : packageInfo.versionCode;
             long remoteRequiredCode = prefs.getLong(PREF_REMOTE_REQUIRED_VERSION_CODE, 0L);
+
             boolean remoteStillRequired = remoteRequired
                     && remoteRequiredCode > 0L && installedCode < remoteRequiredCode;
             boolean legacyStillRequired = fcmOrGitHubRequired
-                    && requiredVersion != null && !requiredVersion.isEmpty()
-                    && compareVersions(packageInfo.versionName, requiredVersion) < 0;
+                    && legacyVersion != null && !legacyVersion.isEmpty()
+                    && compareVersions(packageInfo.versionName, legacyVersion) < 0;
+
             if (!remoteStillRequired && !legacyStillRequired) {
-                SharedPreferences.Editor edit = prefs.edit()
-                        .putBoolean(PREF_REMOTE_UPDATE_REQUIRED, false)
+                prefs.edit().putBoolean(PREF_REMOTE_UPDATE_REQUIRED, false)
                         .putLong(PREF_REMOTE_REQUIRED_VERSION_CODE, 0L)
-                        .remove(PREF_REMOTE_REQUIRED_VERSION).remove(PREF_REMOTE_APK_URL);
-                if (!legacyStillRequired) {
-                    edit.putBoolean(PREF_UPDATE_REQUIRED, false)
-                            .remove(PREF_REQUIRED_VERSION).remove(PREF_REQUIRED_APK_URL);
-                }
-                edit.apply();
+                        .remove(PREF_REMOTE_REQUIRED_VERSION).remove(PREF_REMOTE_APK_URL)
+                        .putBoolean(PREF_UPDATE_REQUIRED, false)
+                        .remove(PREF_REQUIRED_VERSION).remove(PREF_REQUIRED_APK_URL)
+                        .apply();
                 return false;
             }
-            if (remoteStillRequired) {
-                showVersionGate("A required RIVUNE update is available. Update to "
-                        + requiredVersion + " to continue.", true, apkUrl);
-            } else {
-                showVersionGate("A required RIVUNE update is available. Update to version "
-                        + requiredVersion + " to continue.", true, apkUrl);
+
+            String requiredVersion = remoteStillRequired ? remoteVersion : legacyVersion;
+            String apkUrl = remoteStillRequired ? remoteApk : legacyApk;
+            if (remoteStillRequired && legacyStillRequired
+                    && compareVersions(legacyVersion, remoteVersion) > 0) {
+                requiredVersion = legacyVersion;
+                apkUrl = legacyApk;
             }
+            if (requiredVersion == null || requiredVersion.trim().isEmpty()) {
+                requiredVersion = remoteStillRequired
+                        ? "version code " + remoteRequiredCode : "the latest version";
+            }
+            showVersionGate("A required RIVUNE update is available. Update to "
+                    + requiredVersion + " to continue.", true, apkUrl);
             return true;
         } catch (Exception error) {
             showVersionGate("A required RIVUNE update is available. Please update to continue.",
-                    true, apkUrl);
+                    true, remoteRequired ? remoteApk : legacyApk);
             return true;
         }
     }
