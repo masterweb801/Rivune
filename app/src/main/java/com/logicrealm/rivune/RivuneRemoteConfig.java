@@ -65,6 +65,21 @@ public final class RivuneRemoteConfig {
         return defaults;
     }
 
+    /**
+     * Blocking fetch for background workers only. Never call this on the UI thread.
+     * Returns false when the active template did not change; Firebase task failures
+     * are propagated to the caller.
+     */
+    public boolean fetchAndActivateBlocking() throws Exception {
+        Tasks.await(remoteConfig.setConfigSettingsAsync(
+                new FirebaseRemoteConfigSettings.Builder()
+                        .setMinimumFetchIntervalInSeconds(FETCH_INTERVAL_SECONDS)
+                        .build()
+        ));
+        Tasks.await(remoteConfig.setDefaultsAsync(defaultParameters()));
+        return Tasks.await(remoteConfig.fetchAndActivate());
+    }
+
     /** Fetch and activate the latest published template when permitted. */
     public void fetchAndActivate(
             FetchListener listener) {
