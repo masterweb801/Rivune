@@ -261,8 +261,10 @@ public class MainActivity extends ComponentActivity {
                 prefs.edit().putBoolean(PREF_REMOTE_UPDATE_REQUIRED, false)
                         .putLong(PREF_REMOTE_REQUIRED_VERSION_CODE, 0L)
                         .remove(PREF_REMOTE_REQUIRED_VERSION).remove(PREF_REMOTE_APK_URL)
+                        .remove(PREF_REMOTE_APK_SHA256)
                         .putBoolean(PREF_UPDATE_REQUIRED, false)
                         .remove(PREF_REQUIRED_VERSION).remove(PREF_REQUIRED_APK_URL)
+                        .remove(PREF_REQUIRED_APK_SHA256)
                         .apply();
                 return false;
             }
