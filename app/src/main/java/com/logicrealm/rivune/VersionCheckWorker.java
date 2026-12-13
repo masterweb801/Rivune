@@ -163,7 +163,9 @@ public class VersionCheckWorker extends Worker {
             }
             edit.apply();
 
-            if (remoteRequired || legacyRequired) sendUpdateSignal(context);
+            // Notify the Activity after every successful policy refresh so a
+            // previously displayed gate can also be dismissed when the policy clears.
+            sendUpdateSignal(context);
             return Result.success();
         } catch (Exception error) {
             if (remoteRequired) {
