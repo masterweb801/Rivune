@@ -21,6 +21,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ github.ref }}
+          fetch-depth: 0
 
       - name: Set up Java 17
         uses: actions/setup-java@v6
@@ -39,19 +40,60 @@ jobs:
         with:
           gradle-version: '9.6.0'
 
-      - name: Verify release tag matches app version
+      - name: Verify release version and enforce versionCode increment
         shell: bash
         run: |
-          VERSION_NAME=$(sed -n "s/^[[:space:]]*versionName[[:space:]]*['\"]\([^'\"]*\)['\"].*/\1/p" app/build.gradle | head -n 1)
-          if [[ -z "$VERSION_NAME" ]]; then
-            echo "::error::Could not read versionName from app/build.gradle"
-            exit 1
-          fi
-          if [[ "V$VERSION_NAME" != "$GITHUB_REF_NAME" ]]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match app version V$VERSION_NAME"
+          set -euo pipefail
+
+          read_gradle_version() {
+            local source="$1"
+            local code name
+            code=$(printf '%s\\n' "$source" | sed -n "s/^[[:space:]]*versionCode[[:space:]]\\+\\([0-9][0-9]*\\).*/\\1/p" | head -n 1)
+            name=$(printf '%s\\n' "$source" | sed -n "s/^[[:space:]]*versionName[[:space:]]*['\\"]\\([^'\\"]*\\)['\\"].*/\\1/p" | head -n 1)
+            if [[ -z "$code" || -z "$name" ]]; then
+              echo "::error::Could not read versionCode and versionName from app/build.gradle"
+              return 1
+            fi
+            printf '%s|%s\\n' "$code" "$name"
+          }
+
+          CURRENT=$(read_gradle_version "$(cat app/build.gradle)")
+          CURRENT_CODE="${CURRENT%%|*}"
+          CURRENT_NAME="${CURRENT#*|}"
+
+          if [[ "V$CURRENT_NAME" != "$GITHUB_REF_NAME" ]]; then
+            echo "::error::Release tag $GITHUB_REF_NAME does not match app/build.gradle versionName $CURRENT_NAME"
             exit 1
           fi
 
+          # Fetch the complete tag history so a release cannot reuse an old versionCode.
+          git fetch --force --tags
+          PREVIOUS_TAG=$(git tag --list 'V*' --sort=-version:refname | grep -Fxv "$GITHUB_REF_NAME" | head -n 1 || true)
+          if [[ -z "$PREVIOUS_TAG" ]]; then
+            echo "::error::No previous V* release tag found. Refusing an unverified first release."
+            exit 1
+          fi
+
+          PREVIOUS_SOURCE=$(git show "$PREVIOUS_TAG:app/build.gradle") || {
+            echo "::error::Could not read app/build.gradle from previous release tag $PREVIOUS_TAG"
+            exit 1
+          }
+          PREVIOUS=$(read_gradle_version "$PREVIOUS_SOURCE")
+          PREVIOUS_CODE="${PREVIOUS%%|*}"
+          PREVIOUS_NAME="${PREVIOUS#*|}"
+
+          if [[ "$CURRENT_CODE" -le "$PREVIOUS_CODE" ]]; then
+            echo "::error::versionCode was not incremented. Current: $CURRENT_CODE; previous release ($PREVIOUS_TAG): $PREVIOUS_CODE"
+            echo "::error::Increase versionCode in app/build.gradle before creating a release tag."
+            exit 1
+          fi
+
+          if [[ "$(printf '%s\\n' "$PREVIOUS_TAG" "$GITHUB_REF_NAME" | sort -V | tail -n 1)" != "$GITHUB_REF_NAME" ]]; then
+            echo "::error::Release version $GITHUB_REF_NAME is not newer than previous release $PREVIOUS_TAG"
+            exit 1
+          fi
+
+          echo "Release version check passed: $PREVIOUS_TAG (versionCode $PREVIOUS_CODE) -> $GITHUB_REF_NAME (versionCode $CURRENT_CODE)."
       - name: Restore release keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.RIVUNE_KEYSTORE_BASE64 }}
