@@ -1,0 +1,75 @@
+name: RIVUNE FCM Test Notification
+
+on:
+  workflow_dispatch:
+    inputs:
+      title:
+        description: Notification title
+        required: true
+        default: RIVUNE test notification
+        type: string
+      body:
+        description: Test message body
+        required: true
+        default: This is a test push notification. No app update is required.
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: rivune-fcm-test
+  cancel-in-progress: false
+
+jobs:
+  send-test:
+    name: Send authenticated FCM test message
+    runs-on: ubuntu-latest
+    steps:
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_FCM_SERVICE_ACCOUNT }}
+
+      - name: Set up Google Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Send data-only test message to RIVUNE update-test topic
+        env:
+          TITLE: ${{ inputs.title }}
+          BODY: ${{ inputs.body }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ACCESS_TOKEN="$(gcloud auth print-access-token)"
+          jq -n \
+            --arg title "$TITLE" \
+            --arg body "$BODY" \
+            '{
+              message: {
+                topic: "rivune-updates",
+                data: {
+                  type: "test",
+                  category: "general",
+                  title: $title,
+                  body: $body
+                },
+                android: {
+                  priority: "HIGH"
+                }
+              }
+            }' > "$RUNNER_TEMP/fcm-payload.json"
+
+          HTTP_STATUS="$(curl --silent --show-error \
+            --output "$RUNNER_TEMP/fcm-response.json" \
+            --write-out "%{http_code}" \
+            --request POST \
+            "https://fcm.googleapis.com/v1/projects/rivune-ee193/messages:send" \
+            --header "Authorization: Bearer $ACCESS_TOKEN" \
+            --header "Content-Type: application/json; charset=utf-8" \
+            --data-binary @"$RUNNER_TEMP/fcm-payload.json")"
+
+          cat "$RUNNER_TEMP/fcm-response.json"
+          if [[ "$HTTP_STATUS" -lt 200 || "$HTTP_STATUS" -ge 300 ]]; then
+            echo "::error::FCM send failed with HTTP $HTTP_STATUS"
+            exit 1
+          fi
