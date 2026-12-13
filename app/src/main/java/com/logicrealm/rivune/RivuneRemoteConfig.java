@@ -77,7 +77,8 @@ public final class RivuneRemoteConfig {
                         .build()
         ));
         Tasks.await(remoteConfig.setDefaultsAsync(defaultParameters()));
-        return Tasks.await(remoteConfig.fetchAndActivate());
+        Tasks.await(remoteConfig.fetchAndActivate());
+        return true;
     }
 
     /** Fetch and activate the latest published template when permitted. */
