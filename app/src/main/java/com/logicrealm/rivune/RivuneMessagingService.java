@@ -9,7 +9,6 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.os.Build;
-import android.text.TextUtils;
 
 import androidx.annotation.NonNull;
 
@@ -65,17 +64,22 @@ public class RivuneMessagingService extends FirebaseMessagingService {
 
         String type = data.get("type");
         String category = data.get("category");
-        boolean updateRequired = "update_required".equals(type)
+        boolean requestedUpdate = "update_required".equals(type)
                 || "updates".equals(category);
 
         String title = clean(data.get("title"));
         String body = clean(data.get("body"));
+        boolean updateRequired = requestedUpdate && persistMandatoryUpdate(data);
+        if (requestedUpdate && !updateRequired) {
+            // Never display an update-required notice unless a valid, newer
+            // minimum version has actually been persisted on this device.
+            return;
+        }
         if (updateRequired) {
             title = title.isEmpty() ? "RIVUNE update required" : title;
             body = body.isEmpty()
                     ? "A new version is required. Open RIVUNE to update and continue listening."
                     : body;
-            persistMandatoryUpdate(data);
             sendUpdateSignal();
         } else {
             if (title.isEmpty()) title = "RIVUNE";
@@ -85,27 +89,47 @@ public class RivuneMessagingService extends FirebaseMessagingService {
         showNotification(title, body, updateRequired, category);
     }
 
-    private void persistMandatoryUpdate(Map<String, String> data) {
-        String requiredVersion = clean(data.get("version"));
-        if (!VERSION_PATTERN.matcher(requiredVersion).matches()) return;
+    private boolean persistMandatoryUpdate(Map<String, String> data) {
+        String incomingVersion = clean(data.get("version"));
+        if (!VERSION_PATTERN.matcher(incomingVersion).matches()) return false;
+
+        SharedPreferences prefs = getSharedPreferences(UPDATE_PREFS, MODE_PRIVATE);
+        String savedVersion = prefs.getString(PREF_REQUIRED_VERSION, "");
+        String requiredVersion = incomingVersion;
+        String apkUrl = clean(data.get("apk_url"));
+        if (!apkUrl.toLowerCase(java.util.Locale.ROOT).startsWith(APK_PREFIX)) apkUrl = "";
+
+        // FCM messages can arrive late or out of order. Never let an older
+        // message lower an already-persisted minimum supported version.
+        if (prefs.getBoolean(PREF_UPDATE_REQUIRED, false)
+                && VERSION_PATTERN.matcher(savedVersion).matches()
+                && compareVersions(savedVersion, incomingVersion) > 0) {
+            requiredVersion = savedVersion;
+            String savedApkUrl = clean(prefs.getString(PREF_REQUIRED_APK_URL, ""));
+            if (!savedApkUrl.toLowerCase(java.util.Locale.ROOT).startsWith(APK_PREFIX)) {
+                savedApkUrl = "";
+            }
+            if (apkUrl.isEmpty()) apkUrl = savedApkUrl;
+        }
 
         try {
             PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
             String installedVersion = info.versionName == null ? "" : info.versionName;
-            if (compareVersions(installedVersion, requiredVersion) >= 0) return;
+            if (compareVersions(installedVersion, requiredVersion) >= 0) {
+                prefs.edit().putBoolean(PREF_UPDATE_REQUIRED, false)
+                        .remove(PREF_REQUIRED_VERSION).remove(PREF_REQUIRED_APK_URL).apply();
+                return false;
+            }
         } catch (Exception ignored) {
-            // If the installed version cannot be read, preserve the server requirement.
+            // If the installed version cannot be read, fail closed and retain the gate.
         }
 
-        String apkUrl = clean(data.get("apk_url"));
-        if (!apkUrl.toLowerCase(java.util.Locale.ROOT).startsWith(APK_PREFIX)) apkUrl = "";
-
-        SharedPreferences prefs = getSharedPreferences(UPDATE_PREFS, MODE_PRIVATE);
         prefs.edit()
                 .putBoolean(PREF_UPDATE_REQUIRED, true)
                 .putString(PREF_REQUIRED_VERSION, requiredVersion)
                 .putString(PREF_REQUIRED_APK_URL, apkUrl)
                 .apply();
+        return true;
     }
 
     private void sendUpdateSignal() {
