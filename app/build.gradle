@@ -1,5 +1,6 @@
 plugins {
     id 'com.android.application'
+    id 'com.google.gms.google-services'
 }
 
 // Release signing values are read from Gradle user properties first,
@@ -34,8 +35,8 @@ android {
         minSdk 24
         targetSdk 35
 
-        versionCode 8
-        versionName '1.1.1'
+        versionCode 9
+        versionName '1.1.2'
     }
 
     signingConfigs {
@@ -65,11 +66,17 @@ android {
 }
 
 dependencies {
+    implementation 'androidx.core:core:1.15.0'
     implementation 'androidx.activity:activity:1.10.1'
     def media3Version = '1.9.4'
     implementation "androidx.media3:media3-exoplayer:$media3Version"
     implementation "androidx.media3:media3-session:$media3Version"
     implementation "androidx.work:work-runtime:2.10.1"
+
+    implementation platform('com.google.firebase:firebase-bom:35.3.0')
+    implementation 'com.google.firebase:firebase-messaging'
+    implementation 'com.google.firebase:firebase-config'
+    implementation 'com.google.firebase:firebase-storage'
 }
 
 // Fail the release build early rather than silently producing an unsigned APK.

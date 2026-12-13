@@ -2,6 +2,7 @@ package com.logicrealm.rivune;
 
 import androidx.activity.ComponentActivity;
 import androidx.activity.OnBackPressedCallback;
+import androidx.core.content.FileProvider;
 import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -43,6 +44,8 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.google.firebase.messaging.FirebaseMessaging;
+
 import androidx.work.Constraints;
 import androidx.work.ExistingPeriodicWorkPolicy;
 import androidx.work.ExistingWorkPolicy;
@@ -52,6 +55,9 @@ import androidx.work.PeriodicWorkRequest;
 import androidx.work.WorkManager;
 
 import java.security.SecureRandom;
+import java.security.MessageDigest;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
@@ -88,10 +94,17 @@ public class MainActivity extends ComponentActivity {
     private static final String PREF_APK_URL = "latest_apk_url";
     private static final String PREF_UPDATE_REQUIRED = "update_required";
     private static final String PREF_REQUIRED_VERSION = "required_version";
+    private static final String PREF_REMOTE_UPDATE_REQUIRED = "remote_update_required";
+    private static final String PREF_REMOTE_REQUIRED_VERSION_CODE = "remote_required_version_code";
+    private static final String PREF_REMOTE_REQUIRED_VERSION = "remote_required_version";
+    private static final String PREF_REMOTE_APK_URL = "remote_apk_url";
+    private static final String PREF_REMOTE_APK_SHA256 = "remote_apk_sha256";
     private static final String PREF_REQUIRED_APK_URL = "required_apk_url";
+    private static final String PREF_REQUIRED_APK_SHA256 = "required_apk_sha256";
     private static final String PREF_INITIAL_WORK_SCHEDULED = "initial_work_scheduled";
     private static final String ACTION_UPDATE_AVAILABLE = "com.logicrealm.rivune.UPDATE_AVAILABLE";
     private static final long UPDATE_CHECK_INTERVAL_MS = 24L * 60L * 60L * 1000L;
+    private static final long MAX_VERIFIED_APK_BYTES = 100L * 1024L * 1024L;
 
     private FrameLayout root;
     private WebView webView;
@@ -107,7 +120,11 @@ public class MainActivity extends ComponentActivity {
     private View offlineView;
     private final BroadcastReceiver updateReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
-            if (ACTION_UPDATE_AVAILABLE.equals(intent.getAction())) showSavedMandatoryUpdate();
+            if (ACTION_UPDATE_AVAILABLE.equals(intent.getAction())) {
+                refreshRemoteConfig();
+                boolean stillBlocked = showSavedMandatoryUpdate();
+                if (!stillBlocked && webView == null && root != null) openRivune();
+            }
         }
     };
 
@@ -126,8 +143,11 @@ public class MainActivity extends ComponentActivity {
         root.setClipToPadding(false);
         setContentView(root);
         applySafeAreaInsets();
+        RivuneMessagingService.createNotificationChannels(this);
+        FirebaseMessaging.getInstance().subscribeToTopic("rivune-updates");
 
         scheduleVersionChecks();
+        refreshRemoteConfig();
         handleAuthIntent(getIntent());
         if (!showSavedMandatoryUpdate()) openRivune();
     }
@@ -151,26 +171,128 @@ public class MainActivity extends ComponentActivity {
         }
     }
 
+    /**
+     * Fetch the published Remote Config policy without blocking app startup.
+     * The console switch remains the master enable/disable control.
+     */
+    private void refreshRemoteConfig() {
+        RivuneRemoteConfig.getInstance(getApplicationContext()).fetchAndActivate(success -> {
+            if (!success) return;
+            RivuneRemoteConfig config = RivuneRemoteConfig.getInstance(getApplicationContext());
+            SharedPreferences prefs = getSharedPreferences(UPDATE_PREFS, MODE_PRIVATE);
+            if (!config.areUpdatesEnabled()) {
+                prefs.edit().putBoolean(PREF_REMOTE_UPDATE_REQUIRED, false)
+                        .putLong(PREF_REMOTE_REQUIRED_VERSION_CODE, 0L)
+                        .remove(PREF_REMOTE_REQUIRED_VERSION)
+                        .remove(PREF_REMOTE_APK_URL)
+                        .remove(PREF_REMOTE_APK_SHA256).apply();
+                showSavedMandatoryUpdate();
+                return;
+            }
+
+            long requiredCode = Math.max(
+                    config.getMinimumSupportedVersionCode(),
+                    Math.max(config.getRequiredVersionCode(), config.getLatestVersionCode())
+            );
+            try {
+                android.content.pm.PackageInfo packageInfo =
+                        getPackageManager().getPackageInfo(getPackageName(), 0);
+                long installedCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                        ? packageInfo.getLongVersionCode() : packageInfo.versionCode;
+                boolean required = requiredCode > 0L && installedCode < requiredCode;
+                SharedPreferences.Editor edit = prefs.edit()
+                        .putBoolean(PREF_REMOTE_UPDATE_REQUIRED, required)
+                        .putLong(PREF_REMOTE_REQUIRED_VERSION_CODE, required ? requiredCode : 0L);
+                if (required) {
+                    String versionName = config.getLatestVersionName();
+                    if (versionName == null || versionName.trim().isEmpty()) {
+                        versionName = "version code " + requiredCode;
+                    }
+                    edit.putString(PREF_REMOTE_REQUIRED_VERSION, versionName)
+                            .putString(PREF_REMOTE_APK_URL, config.getApkUrl())
+                            .putString(PREF_REMOTE_APK_SHA256, config.getApkSha256());
+                } else {
+                    edit.remove(PREF_REMOTE_REQUIRED_VERSION).remove(PREF_REMOTE_APK_URL)
+                            .remove(PREF_REMOTE_APK_SHA256);
+                }
+                edit.apply();
+                showSavedMandatoryUpdate();
+            } catch (Exception ignored) {
+                // A failed local version read must not silently change the saved policy.
+            }
+        });
+    }
+
+    /** Queue an immediate retry without changing the daily periodic schedule. */
+    private void enqueueImmediateVersionCheck() {
+        Constraints constraints = new Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED).build();
+        OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(VersionCheckWorker.class)
+                .setConstraints(constraints).build();
+        WorkManager.getInstance(this).enqueueUniqueWork(
+                "rivune-manual-version-check", ExistingWorkPolicy.REPLACE, request);
+    }
+
     /** A detected mandatory update remains enforced across app restarts. */
     private boolean showSavedMandatoryUpdate() {
         SharedPreferences prefs = getSharedPreferences(UPDATE_PREFS, MODE_PRIVATE);
-        if (!prefs.getBoolean(PREF_UPDATE_REQUIRED, false)) return false;
-        String requiredVersion = prefs.getString(PREF_REQUIRED_VERSION, "");
-        String apkUrl = prefs.getString(PREF_REQUIRED_APK_URL, "");
+        boolean fcmOrGitHubRequired = prefs.getBoolean(PREF_UPDATE_REQUIRED, false);
+        boolean remoteRequired = prefs.getBoolean(PREF_REMOTE_UPDATE_REQUIRED, false);
+        if (!fcmOrGitHubRequired && !remoteRequired) return false;
+
+        String legacyVersion = prefs.getString(PREF_REQUIRED_VERSION, "");
+        String remoteVersion = prefs.getString(PREF_REMOTE_REQUIRED_VERSION, "");
+        String legacyApk = prefs.getString(PREF_REQUIRED_APK_URL, "");
+        String remoteApk = prefs.getString(PREF_REMOTE_APK_URL, "");
         try {
-            String installed = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-            if (requiredVersion == null || requiredVersion.isEmpty()
-                    || compareVersions(installed, requiredVersion) >= 0) {
-                prefs.edit().putBoolean(PREF_UPDATE_REQUIRED, false)
-                        .remove(PREF_REQUIRED_VERSION).remove(PREF_REQUIRED_APK_URL).apply();
+            android.content.pm.PackageInfo packageInfo =
+                    getPackageManager().getPackageInfo(getPackageName(), 0);
+            long installedCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                    ? packageInfo.getLongVersionCode() : packageInfo.versionCode;
+            long remoteRequiredCode = prefs.getLong(PREF_REMOTE_REQUIRED_VERSION_CODE, 0L);
+
+            boolean remoteStillRequired = remoteRequired
+                    && remoteRequiredCode > 0L && installedCode < remoteRequiredCode;
+            boolean legacyStillRequired = fcmOrGitHubRequired
+                    && legacyVersion != null && !legacyVersion.isEmpty()
+                    && compareVersions(packageInfo.versionName, legacyVersion) < 0;
+
+            if (!remoteStillRequired && !legacyStillRequired) {
+                prefs.edit().putBoolean(PREF_REMOTE_UPDATE_REQUIRED, false)
+                        .putLong(PREF_REMOTE_REQUIRED_VERSION_CODE, 0L)
+                        .remove(PREF_REMOTE_REQUIRED_VERSION).remove(PREF_REMOTE_APK_URL)
+                        .remove(PREF_REMOTE_APK_SHA256)
+                        .putBoolean(PREF_UPDATE_REQUIRED, false)
+                        .remove(PREF_REQUIRED_VERSION).remove(PREF_REQUIRED_APK_URL)
+                        .remove(PREF_REQUIRED_APK_SHA256)
+                        .apply();
                 return false;
             }
-            showVersionGate("A required RIVUNE update is available. Update to version "
-                    + requiredVersion + " to continue.", true, apkUrl);
+
+            String requiredVersion = remoteStillRequired ? remoteVersion : legacyVersion;
+            String apkUrl = remoteStillRequired ? remoteApk : legacyApk;
+            String apkSha256 = remoteStillRequired
+                    ? prefs.getString(PREF_REMOTE_APK_SHA256, "")
+                    : prefs.getString(PREF_REQUIRED_APK_SHA256, "");
+            if (remoteStillRequired && legacyStillRequired
+                    && compareVersions(legacyVersion, remoteVersion) > 0) {
+                requiredVersion = legacyVersion;
+                apkUrl = legacyApk;
+                apkSha256 = prefs.getString(PREF_REQUIRED_APK_SHA256, "");
+            }
+            if (requiredVersion == null || requiredVersion.trim().isEmpty()) {
+                requiredVersion = remoteStillRequired
+                        ? "version code " + remoteRequiredCode : "the latest version";
+            }
+            showVersionGate("A required RIVUNE update is available. Update to "
+                    + requiredVersion + " to continue.", true, apkUrl, apkSha256);
             return true;
         } catch (Exception error) {
+            String apkSha256 = remoteRequired
+                    ? prefs.getString(PREF_REMOTE_APK_SHA256, "")
+                    : prefs.getString(PREF_REQUIRED_APK_SHA256, "");
             showVersionGate("A required RIVUNE update is available. Please update to continue.",
-                    true, apkUrl);
+                    true, remoteRequired ? remoteApk : legacyApk, apkSha256);
             return true;
         }
     }
@@ -211,7 +333,8 @@ public class MainActivity extends ComponentActivity {
         return 0;
     }
 
-    private void showVersionGate(String message, boolean updateAvailable, String apkUrl) {
+    private void showVersionGate(String message, boolean updateAvailable,
+                                 String apkUrl, String apkSha256) {
         boolean offline = message != null && message.startsWith("OFFLINE:");
         if (offline) message = message.substring("OFFLINE:".length());
         root.removeAllViews();
@@ -221,7 +344,8 @@ public class MainActivity extends ComponentActivity {
         panel.setPadding(dp(30), dp(30), dp(30), dp(30));
 
         TextView title = new TextView(this);
-        title.setText(offline ? "NO INTERNET CONNECTION" : (updateAvailable ? "RIVUNE UPDATE REQUIRED" : "RIVUNE SECURITY CHECK"));
+        title.setText(offline ? "NO INTERNET CONNECTION"
+                : (updateAvailable ? "RIVUNE UPDATE REQUIRED" : "RIVUNE SECURITY CHECK"));
         title.setTextColor(Color.WHITE);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21);
         title.setTypeface(Typeface.DEFAULT_BOLD);
@@ -236,52 +360,182 @@ public class MainActivity extends ComponentActivity {
         details.setPadding(0, dp(18), 0, dp(22));
         panel.addView(details);
 
-        if (updateAvailable && apkUrl != null
-                && apkUrl.toLowerCase(java.util.Locale.ROOT).startsWith("https://github.com/masterweb801/rivune/releases/download/")) {
+        boolean trustedUrl = apkUrl != null && apkUrl.toLowerCase(java.util.Locale.ROOT)
+                .startsWith("https://github.com/masterweb801/rivune/releases/download/");
+        boolean validHash = apkSha256 != null && apkSha256.matches("(?i)^[a-f0-9]{64}$");
+        if (updateAvailable && trustedUrl && validHash) {
             Button update = new Button(this);
-            update.setText("Download latest APK");
-            update.setOnClickListener(view -> {
-                try {
-                    startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(apkUrl)));
-                } catch (Exception ignored) {
-                    details.setText("Unable to open the download link. Please try again.");
-                }
-            });
+            update.setText("Download & verify update");
+            update.setOnClickListener(view -> downloadAndVerifyApk(
+                    apkUrl, apkSha256, details, update));
             panel.addView(update);
+        } else if (updateAvailable) {
+            details.setText(message + "\n\nA verified APK is not available yet. RIVUNE will not install an unverified update. Please retry after the release checksum is published.");
         }
 
         if (!updateCheckRunning) {
-            if (!offline) {
-                Button latestRelease = new Button(this);
-                latestRelease.setText("View latest release");
-                latestRelease.setOnClickListener(view -> {
-                    try {
-                        startActivity(new Intent(
-                                Intent.ACTION_VIEW,
-                                android.net.Uri.parse(LATEST_RELEASE_PAGE)
-                        ));
-                    } catch (Exception ignored) {
-                        details.setText("Unable to open the GitHub release page. Please try again.");
-                    }
-                });
-                panel.addView(latestRelease);
-            }
-
-            if (!updateAvailable) {
-                Button retry = new Button(this);
-                retry.setText("Retry");
-                retry.setOnClickListener(view -> {
-                    scheduleVersionChecks();
-                    details.setText("RIVUNE will check for updates in the background when internet is available.");
-                });
-                panel.addView(retry);
-            }
+            Button retry = new Button(this);
+            retry.setText("Retry update check");
+            retry.setOnClickListener(view -> {
+                retry.setEnabled(false);
+                details.setText("Checking the latest update policy…");
+                refreshRemoteConfig();
+                enqueueImmediateVersionCheck();
+            });
+            panel.addView(retry);
         }
 
         root.addView(panel, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
         ));
+    }
+
+    /**
+     * Download the APK into private app storage, verify SHA-256, validate its
+     * package identity, then hand it to Android's package installer.
+     */
+    private void downloadAndVerifyApk(String apkUrl, String expectedSha256,
+                                      TextView details, Button button) {
+        if (apkUrl == null || !apkUrl.startsWith(
+                "https://github.com/masterweb801/rivune/releases/download/")
+                || expectedSha256 == null
+                || !expectedSha256.matches("(?i)^[a-f0-9]{64}$")) {
+            details.setText("The update link or checksum is invalid. No file was installed.");
+            return;
+        }
+
+        button.setEnabled(false);
+        button.setText("Downloading…");
+        details.setText("Downloading the official RIVUNE APK securely…");
+
+        new Thread(() -> {
+            File temporaryFile = null;
+            try {
+                File updateDirectory = new File(getCacheDir(), "updates");
+                if (!updateDirectory.exists() && !updateDirectory.mkdirs()) {
+                    throw new java.io.IOException("Could not create update storage.");
+                }
+                temporaryFile = new File(updateDirectory, "rivune-update.apk.part");
+                File verifiedFile = new File(updateDirectory, "rivune-update.apk");
+                if (temporaryFile.exists()) temporaryFile.delete();
+
+                HttpURLConnection connection = (HttpURLConnection)
+                        new URL(apkUrl).openConnection();
+                connection.setInstanceFollowRedirects(true);
+                connection.setConnectTimeout(15000);
+                connection.setReadTimeout(30000);
+                connection.setRequestProperty("User-Agent", "RIVUNE-Android-App");
+                connection.setRequestProperty("Accept", "application/octet-stream");
+
+                MessageDigest digest = MessageDigest.getInstance("SHA-256");
+                long total = 0L;
+                try {
+                    int status = connection.getResponseCode();
+                    String finalHost = connection.getURL().getHost();
+                    boolean trustedFinalHost = "github.com".equalsIgnoreCase(finalHost)
+                            || "release-assets.githubusercontent.com".equalsIgnoreCase(finalHost)
+                            || "objects.githubusercontent.com".equalsIgnoreCase(finalHost);
+                    if (status != HttpURLConnection.HTTP_OK
+                            || !"https".equalsIgnoreCase(connection.getURL().getProtocol())
+                            || !trustedFinalHost) {
+                        throw new java.io.IOException("The APK download source could not be verified.");
+                    }
+                    long contentLength = connection.getContentLengthLong();
+                    if (contentLength > MAX_VERIFIED_APK_BYTES) {
+                        throw new java.io.IOException("The APK is larger than the allowed download size.");
+                    }
+
+                    try (InputStream input = connection.getInputStream();
+                         FileOutputStream output = new FileOutputStream(temporaryFile)) {
+                        byte[] buffer = new byte[8192];
+                        int count;
+                        while ((count = input.read(buffer)) != -1) {
+                            total += count;
+                            if (total > MAX_VERIFIED_APK_BYTES) {
+                                throw new java.io.IOException("The APK exceeded the allowed download size.");
+                            }
+                            digest.update(buffer, 0, count);
+                            output.write(buffer, 0, count);
+                        }
+                        output.getFD().sync();
+                    }
+                } finally {
+                    connection.disconnect();
+                }
+
+                    StringBuilder actualHash = new StringBuilder(64);
+                    for (byte value : digest.digest()) {
+                        actualHash.append(String.format(java.util.Locale.ROOT, "%02x", value & 0xff));
+                    }
+                    byte[] expectedBytes = expectedSha256.toLowerCase(java.util.Locale.ROOT)
+                            .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+                    byte[] actualBytes = actualHash.toString()
+                            .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+                    if (!MessageDigest.isEqual(expectedBytes, actualBytes)) {
+                        throw new java.io.IOException("SHA-256 verification failed. The downloaded file was rejected.");
+                    }
+
+                    android.content.pm.PackageManager packageManager = getPackageManager();
+                    android.content.pm.PackageInfo apkInfo =
+                            packageManager.getPackageArchiveInfo(temporaryFile.getAbsolutePath(), 0);
+                    if (apkInfo == null || !getPackageName().equals(apkInfo.packageName)) {
+                        throw new java.io.IOException("The downloaded file is not a valid RIVUNE app package.");
+                    }
+                    long requiredCode = getSharedPreferences(UPDATE_PREFS, MODE_PRIVATE)
+                            .getLong(PREF_REMOTE_REQUIRED_VERSION_CODE, 0L);
+                    long downloadedCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                            ? apkInfo.getLongVersionCode() : apkInfo.versionCode;
+                    if (requiredCode > 0L && downloadedCode < requiredCode) {
+                        throw new java.io.IOException("The verified APK is older than the required app version.");
+                    }
+                    if (verifiedFile.exists() && !verifiedFile.delete()) {
+                        throw new java.io.IOException("Could not replace the previous update file.");
+                    }
+                    if (!temporaryFile.renameTo(verifiedFile)) {
+                        throw new java.io.IOException("Could not prepare the verified APK for installation.");
+                    }
+
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        button.setText("Verified — opening installer…");
+                        details.setText("Checksum verified. Android will now ask you to approve the update.");
+                        try {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                                    && !getPackageManager().canRequestPackageInstalls()) {
+                                Intent settings = new Intent(
+                                        android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                        Uri.parse("package:" + getPackageName()));
+                                startActivity(settings);
+                                details.setText("Allow RIVUNE to install this verified update, then return to RIVUNE and retry.");
+                                button.setEnabled(true);
+                                button.setText("Install verified update");
+                                return;
+                            }
+                            Uri contentUri = FileProvider.getUriForFile(
+                                    MainActivity.this, getPackageName() + ".fileprovider", verifiedFile);
+                            Intent install = new Intent(Intent.ACTION_VIEW);
+                            install.setDataAndType(contentUri, "application/vnd.android.package-archive");
+                            install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                            startActivity(install);
+                        } catch (Exception installError) {
+                            details.setText("The APK passed verification, but Android could not open the installer. Please retry.");
+                            button.setEnabled(true);
+                            button.setText("Install verified update");
+                        }
+                    });
+            } catch (Exception error) {
+                if (temporaryFile != null && temporaryFile.exists()) temporaryFile.delete();
+                String reason = error.getMessage() == null
+                        ? "The update could not be verified." : error.getMessage();
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    details.setText(reason + " No installation was started.");
+                    button.setEnabled(true);
+                    button.setText("Retry verified download");
+                });
+            }
+        }, "RIVUNE-Verified-APK").start();
     }
 
     private int getColorCompat(int colorResource) {
@@ -581,6 +835,7 @@ public class MainActivity extends ComponentActivity {
                     if (playbackBridge != null) playbackBridge.onPageFinished(url);
                     if (isTrustedUrl(url)) {
                         splashPageLoaded = true;
+                        requestNotificationPermissionIfNeeded();
                         hideSplashScreen();
                     }
                 }
@@ -648,6 +903,17 @@ public class MainActivity extends ComponentActivity {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
         ));
+    }
+
+    private void requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return;
+        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED) return;
+        SharedPreferences prefs = getSharedPreferences("rivune_notifications", MODE_PRIVATE);
+        if (prefs.getBoolean("permission_prompted", false)) return;
+        prefs.edit().putBoolean("permission_prompted", true).apply();
+        requestPermissions(
+                new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 7101);
     }
 
     private boolean isNetworkAvailable() {
@@ -1009,7 +1275,8 @@ public class MainActivity extends ComponentActivity {
         if (webView != null) webView.onResume();
         // The page may have been frozen while backgrounded; resync it with the service.
         if (playbackBridge != null) playbackBridge.onResume();
-        showSavedMandatoryUpdate();
+        boolean stillBlocked = showSavedMandatoryUpdate();
+        if (!stillBlocked && webView == null && root != null) openRivune();
     }
 
     @Override

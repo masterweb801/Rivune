@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "159631856317",
+    "project_id": "rivune-ee193",
+    "storage_bucket": "rivune-ee193.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:159631856317:android:5305c26e8ef1541422ddd4",
+        "android_client_info": {
+          "package_name": "com.logicrealm.rivune"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "159631856317-2v0a20nq72ueo8fvsh087t25k5hvk177.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD5Nr-3Qw6IJncVIBsDhIrlm40Kp9W48JA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "159631856317-2v0a20nq72ueo8fvsh087t25k5hvk177.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
