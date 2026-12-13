@@ -61,14 +61,33 @@ public class VersionCheckWorker extends Worker {
             Context context = getApplicationContext();
             String installed = context.getPackageManager()
                     .getPackageInfo(context.getPackageName(), 0).versionName;
-            boolean required = compareVersions(installed, latest) < 0;
+            SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            boolean savedRequirement = prefs.getBoolean("update_required", false);
+            String savedRequiredVersion = prefs.getString("required_version", "");
+            String savedRequiredApk = prefs.getString("required_apk_url", "");
 
-            SharedPreferences.Editor edit = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                    .edit().putLong("last_successful_check", System.currentTimeMillis())
+            // The daily GitHub check must not erase a stricter requirement
+            // previously delivered by FCM. Keep whichever minimum is newer.
+            String requiredVersion = latest;
+            String requiredApk = apk;
+            if (savedRequirement && savedRequiredVersion != null
+                    && !savedRequiredVersion.trim().isEmpty()
+                    && compareVersions(savedRequiredVersion, latest) > 0) {
+                requiredVersion = savedRequiredVersion;
+                requiredApk = savedRequiredApk;
+            }
+
+            boolean required = compareVersions(installed, requiredVersion) < 0;
+            SharedPreferences.Editor edit = prefs.edit()
+                    .putLong("last_successful_check", System.currentTimeMillis())
                     .putString("latest_version", latest).putString("latest_apk_url", apk)
                     .putBoolean("update_required", required);
-            if (required) edit.putString("required_version", latest).putString("required_apk_url", apk);
-            else edit.remove("required_version").remove("required_apk_url");
+            if (required) {
+                edit.putString("required_version", requiredVersion)
+                        .putString("required_apk_url", requiredApk == null ? "" : requiredApk);
+            } else {
+                edit.remove("required_version").remove("required_apk_url");
+            }
             edit.apply();
 
             if (required) {
