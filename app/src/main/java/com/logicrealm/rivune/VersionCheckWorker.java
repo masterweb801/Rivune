@@ -126,14 +126,17 @@ public class VersionCheckWorker extends Worker {
             JSONObject release = new JSONObject(body.toString());
             String latest = release.optString("tag_name", "").trim();
             String apk = null;
+            String checksumUrl = null;
             JSONArray assets = release.optJSONArray("assets");
             if (assets != null) {
                 for (int i = 0; i < assets.length(); i++) {
                     JSONObject asset = assets.optJSONObject(i);
-                    if (asset != null && asset.optString("name", "")
-                            .toLowerCase(Locale.ROOT).endsWith(".apk")) {
+                    if (asset == null) continue;
+                    String assetName = asset.optString("name", "").toLowerCase(Locale.ROOT);
+                    if (assetName.endsWith(".apk")) {
                         apk = asset.optString("browser_download_url", null);
-                        break;
+                    } else if (assetName.endsWith(".apk.sha256")) {
+                        checksumUrl = asset.optString("browser_download_url", null);
                     }
                 }
             }
@@ -143,18 +146,22 @@ public class VersionCheckWorker extends Worker {
             }
             if (!isTrustedApkUrl(apk)) return Result.failure();
 
+            String latestSha256 = downloadChecksum(checksumUrl);
             String installedName = packageInfo.versionName == null ? "" : packageInfo.versionName;
             boolean savedRequirement = prefs.getBoolean("update_required", false);
             String savedRequiredVersion = prefs.getString("required_version", "");
             String savedRequiredApk = prefs.getString("required_apk_url", "");
+            String savedRequiredSha256 = prefs.getString("required_apk_sha256", "");
 
             String requiredVersion = latest;
             String requiredApk = apk;
+            String requiredSha256 = latestSha256;
             if (savedRequirement && savedRequiredVersion != null
                     && !savedRequiredVersion.trim().isEmpty()
                     && compareVersions(savedRequiredVersion, latest) > 0) {
                 requiredVersion = savedRequiredVersion;
                 requiredApk = savedRequiredApk;
+                requiredSha256 = savedRequiredSha256;
             }
 
             boolean legacyRequired = compareVersions(installedName, requiredVersion) < 0;
@@ -165,9 +172,12 @@ public class VersionCheckWorker extends Worker {
                     .putBoolean("update_required", legacyRequired);
             if (legacyRequired) {
                 edit.putString("required_version", requiredVersion)
-                        .putString("required_apk_url", requiredApk == null ? "" : requiredApk);
+                        .putString("required_apk_url", requiredApk == null ? "" : requiredApk)
+                        .putString("required_apk_sha256",
+                                SHA256.matcher(requiredSha256).matches() ? requiredSha256 : "");
             } else {
-                edit.remove("required_version").remove("required_apk_url");
+                edit.remove("required_version").remove("required_apk_url")
+                        .remove("required_apk_sha256");
             }
             edit.apply();
 
@@ -190,6 +200,44 @@ public class VersionCheckWorker extends Worker {
         Intent intent = new Intent(ACTION);
         intent.setPackage(context.getPackageName());
         context.sendBroadcast(intent);
+    }
+
+    /** Read the small SHA-256 sidecar published with each official APK. */
+    private static String downloadChecksum(String checksumUrl) {
+        if (!isTrustedApkUrl(checksumUrl)) return "";
+        HttpURLConnection checksumConnection = null;
+        try {
+            checksumConnection = (HttpURLConnection) new URL(checksumUrl).openConnection();
+            checksumConnection.setInstanceFollowRedirects(true);
+            checksumConnection.setConnectTimeout(10000);
+            checksumConnection.setReadTimeout(10000);
+            checksumConnection.setRequestProperty("User-Agent", "RIVUNE-Android-App");
+            if (checksumConnection.getResponseCode() != HttpURLConnection.HTTP_OK
+                    || !"https".equalsIgnoreCase(checksumConnection.getURL().getProtocol())) {
+                return "";
+            }
+            String host = checksumConnection.getURL().getHost();
+            if (!"github.com".equalsIgnoreCase(host)
+                    && !"release-assets.githubusercontent.com".equalsIgnoreCase(host)
+                    && !"objects.githubusercontent.com".equalsIgnoreCase(host)) {
+                return "";
+            }
+            StringBuilder body = new StringBuilder();
+            try (InputStream input = checksumConnection.getInputStream();
+                 BufferedReader reader = new BufferedReader(new InputStreamReader(input))) {
+                int character;
+                while ((character = reader.read()) != -1 && body.length() < 256) {
+                    body.append((char) character);
+                }
+            }
+            java.util.regex.Matcher matcher =
+                    Pattern.compile("(?i)([a-f0-9]{64})").matcher(body.toString());
+            return matcher.find() ? matcher.group(1).toLowerCase(Locale.ROOT) : "";
+        } catch (Exception ignored) {
+            return "";
+        } finally {
+            if (checksumConnection != null) checksumConnection.disconnect();
+        }
     }
 
     private static boolean isTrustedApkUrl(String value) {
