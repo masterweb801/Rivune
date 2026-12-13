@@ -456,7 +456,7 @@ public class MainActivity extends ComponentActivity {
 
                     StringBuilder actualHash = new StringBuilder(64);
                     for (byte value : digest.digest()) {
-                        actualHash.append(String.format(java.util.Locale.ROOT, "%02x", value));
+                        actualHash.append(String.format(java.util.Locale.ROOT, "%02x", value & 0xff));
                     }
                     byte[] expectedBytes = expectedSha256.toLowerCase(java.util.Locale.ROOT)
                             .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
@@ -471,6 +471,13 @@ public class MainActivity extends ComponentActivity {
                             packageManager.getPackageArchiveInfo(temporaryFile.getAbsolutePath(), 0);
                     if (apkInfo == null || !getPackageName().equals(apkInfo.packageName)) {
                         throw new java.io.IOException("The downloaded file is not a valid RIVUNE app package.");
+                    }
+                    long requiredCode = getSharedPreferences(UPDATE_PREFS, MODE_PRIVATE)
+                            .getLong(PREF_REMOTE_REQUIRED_VERSION_CODE, 0L);
+                    long downloadedCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                            ? apkInfo.getLongVersionCode() : apkInfo.versionCode;
+                    if (requiredCode > 0L && downloadedCode < requiredCode) {
+                        throw new java.io.IOException("The verified APK is older than the required app version.");
                     }
                     if (verifiedFile.exists() && !verifiedFile.delete()) {
                         throw new java.io.IOException("Could not replace the previous update file.");
