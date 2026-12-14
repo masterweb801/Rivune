@@ -30,7 +30,7 @@ def generatedNotificationResDir = layout.buildDirectory.dir("generated/res/rivun
 android {
     sourceSets {
         main {
-            res.srcDir(generatedNotificationResDir)
+            res.srcDir("$buildDir/generated/res/rivuneNotification")
         }
     }
 
