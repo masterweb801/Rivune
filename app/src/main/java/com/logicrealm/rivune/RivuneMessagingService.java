@@ -56,6 +56,8 @@ public class RivuneMessagingService extends FirebaseMessagingService {
         // Topic membership is maintained by FCM; re-subscribe after token rotation.
         com.google.firebase.messaging.FirebaseMessaging.getInstance()
                 .subscribeToTopic(UPDATE_TOPIC);
+        com.google.firebase.messaging.FirebaseMessaging.getInstance()
+                .subscribeToTopic("rivune-announcements");
     }
 
     @Override
