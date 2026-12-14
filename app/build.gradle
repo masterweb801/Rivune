@@ -30,7 +30,9 @@ def generatedNotificationResDir = layout.buildDirectory.dir("generated/res/rivun
 android {
     sourceSets {
         main {
-            res.srcDir("$buildDir/generated/res/rivuneNotification")
+            // Use a plain relative path here; AGP 9 rejects Provider values
+            // through the legacy SourceSet API.
+            res.srcDir("build/generated/res/rivuneNotification")
         }
     }
 
