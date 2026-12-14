@@ -153,7 +153,9 @@ jobs:
         with:
           credentials_json: ${{ secrets.FIREBASE_FCM_SERVICE_ACCOUNT }}
           token_format: access_token
-          access_token_scopes: https://www.googleapis.com/auth/firebase.remoteconfig https://www.googleapis.com/auth/firebase.messaging
+          access_token_scopes: |
+            https://www.googleapis.com/auth/firebase.remoteconfig
+            https://www.googleapis.com/auth/firebase.messaging
 
       - name: Publish release metadata to Firebase Remote Config
         env:
