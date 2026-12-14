@@ -25,7 +25,15 @@ def hasReleaseSigning = [
         releaseKeyPassword
 ].every { value -> value != null && !value.trim().isEmpty() }
 
+def generatedNotificationResDir = layout.buildDirectory.dir("generated/res/rivuneNotification")
+
 android {
+    sourceSets {
+        main {
+            res.srcDir(generatedNotificationResDir)
+        }
+    }
+
     namespace 'com.logicrealm.rivune'
     compileSdk 35
     buildToolsVersion '36.0.0'
@@ -63,6 +71,25 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+}
+
+tasks.register("generateRivuneNotificationSound") {
+    def encodedSound = file("src/main/assets/rivune_notification.wav.b64")
+    def generatedSound = generatedNotificationResDir.map { it.file("raw/rivune_notification.wav") }
+    inputs.file(encodedSound)
+    outputs.file(generatedSound)
+    doLast {
+        if (!encodedSound.isFile()) {
+            throw new GradleException("RIVUNE notification sound source is missing.")
+        }
+        def output = generatedSound.get().asFile
+        output.parentFile.mkdirs()
+        output.bytes = java.util.Base64.decoder.decode(encodedSound.text.replaceAll("\\s", ""))
+    }
+}
+
+tasks.named("preBuild").configure {
+    dependsOn("generateRivuneNotificationSound")
 }
 
 dependencies {
