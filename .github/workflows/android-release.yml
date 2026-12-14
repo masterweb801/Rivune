@@ -151,6 +151,7 @@ jobs:
       - name: Publish release metadata to Firebase Remote Config
         env:
           ACCESS_TOKEN: ${{ steps.firebase-auth.outputs.access_token }}
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
