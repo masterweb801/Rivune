@@ -145,6 +145,8 @@ public class MainActivity extends ComponentActivity {
         applySafeAreaInsets();
         RivuneMessagingService.createNotificationChannels(this);
         FirebaseMessaging.getInstance().subscribeToTopic("rivune-updates");
+        // Keep general announcements separate from mandatory update broadcasts.
+        FirebaseMessaging.getInstance().subscribeToTopic("rivune-announcements");
 
         scheduleVersionChecks();
         refreshRemoteConfig();
