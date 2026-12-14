@@ -138,22 +138,15 @@ jobs:
           sha256sum app-release.apk | awk '{print $1}' > app-release.apk.sha256
           test -s app-release.apk.sha256
 
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          name: RIVUNE ${{ github.ref_name }}
-          generate_release_notes: true
-          files: |
-            app/build/outputs/apk/release/app-release.apk
-            app/build/outputs/apk/release/app-release.apk.sha256
-
       - name: Authenticate to Firebase Remote Config
         id: firebase-auth
         uses: google-github-actions/auth@v2
         with:
           credentials_json: ${{ secrets.FIREBASE_FCM_SERVICE_ACCOUNT }}
           token_format: access_token
-          access_token_scopes: https://www.googleapis.com/auth/firebase.remoteconfig https://www.googleapis.com/auth/firebase.messaging
+          access_token_scopes: |
+            https://www.googleapis.com/auth/firebase.remoteconfig
+            https://www.googleapis.com/auth/firebase.messaging
 
       - name: Publish release metadata to Firebase Remote Config
         env:
@@ -166,54 +159,96 @@ jobs:
           VERSION_NAME=$(sed -n "s/^[[:space:]]*versionName[[:space:]]*['\\"]\\([^'\\"]*\\)['\\"].*/\\1/p" app/build.gradle | head -n 1)
           APK_SHA256=$(cat app/build/outputs/apk/release/app-release.apk.sha256)
           APK_URL="https://github.com/masterweb801/Rivune/releases/download/${GITHUB_REF_NAME}/app-release.apk"
-          RELEASE_NOTES=$(gh release view "$GITHUB_REF_NAME" --repo masterweb801/Rivune --json body --jq .body)
+          RELEASE_NOTES=$(gh api "repos/masterweb801/Rivune/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" --jq .body)
           test -n "$VERSION_CODE"
           test -n "$VERSION_NAME"
           test -n "$RELEASE_NOTES"
           VERSION_CODE="$VERSION_CODE" VERSION_NAME="$VERSION_NAME" APK_URL="$APK_URL" APK_SHA256="$APK_SHA256" RELEASE_NOTES="$RELEASE_NOTES" \
             bash .github/scripts/publish-remote-config.sh
 
-      - name: Send mandatory update push notification to FCM
+      - name: Validate mandatory update notification (no delivery)
         env:
           ACCESS_TOKEN: ${{ steps.firebase-auth.outputs.access_token }}
         shell: bash
         run: |
           set -euo pipefail
-          VERSION_NAME=$(sed -n "s/^[[:space:]]*versionName[[:space:]]*['\\"]\\([^'\\"]*\\)['\\"].*/\\1/p" app/build.gradle | head -n 1)
-          VERSION_CODE=$(sed -n "s/^[[:space:]]*versionCode[[:space:]]*\\([0-9][0-9]*\\).*/\\1/p" app/build.gradle | head -n 1)
+          VERSION_NAME=$(sed -n "s/^[[:space:]]*versionName[[:space:]]*['\"]\([^'\"]*\)['\"].*/\1/p" app/build.gradle | head -n 1)
+          VERSION_CODE=$(sed -n "s/^[[:space:]]*versionCode[[:space:]]*\([0-9][0-9]*\).*/\1/p" app/build.gradle | head -n 1)
           APK_SHA256=$(cat app/build/outputs/apk/release/app-release.apk.sha256)
           APK_URL="https://github.com/masterweb801/Rivune/releases/download/${GITHUB_REF_NAME}/app-release.apk"
-          test -n "$VERSION_NAME"
-          test -n "$VERSION_CODE"
-          test -n "$APK_URL"
-          test -n "$APK_SHA256"
           jq -n \
-            --arg version "$VERSION_NAME" \
-            --arg code "$VERSION_CODE" \
-            --arg url "$APK_URL" \
-            --arg hash "${APK_SHA256,,}" \
+            --arg version "$VERSION_NAME" --arg code "$VERSION_CODE" \
+            --arg url "$APK_URL" --arg hash "${APK_SHA256,,}" \
             '{
+              validate_only: true,
               message: {
                 topic: "rivune-updates",
                 data: {
-                  type: "update_required",
-                  category: "updates",
-                  version: $version,
-                  version_code: $code,
-                  apk_url: $url,
-                  apk_sha256: $hash,
+                  type: "update_required", category: "updates",
+                  version: $version, version_code: $code,
+                  apk_url: $url, apk_sha256: $hash,
                   title: "RIVUNE update required",
                   body: ("RIVUNE " + $version + " is ready. Update now to continue listening.")
                 },
-                android: {
-                  priority: "HIGH",
-                  ttl: "86400s"
-                }
+                android: { priority: "HIGH", ttl: "86400s" }
               }
-            }' > "$RUNNER_TEMP/fcm-message.json"
+            }' > "$RUNNER_TEMP/fcm-message-validate.json"
           curl --fail --silent --show-error \
             -X POST "https://fcm.googleapis.com/v1/projects/rivune-ee193/messages:send" \
             -H "Authorization: Bearer $ACCESS_TOKEN" \
             -H "Content-Type: application/json; charset=UTF-8" \
-            --data-binary @"$RUNNER_TEMP/fcm-message.json"
-          echo "Sent mandatory RIVUNE $VERSION_NAME update message to topic rivune-updates."
+            --data-binary @"$RUNNER_TEMP/fcm-message-validate.json"
+          echo "FCM validation succeeded; no notification was delivered."
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: RIVUNE ${{ github.ref_name }}
+          generate_release_notes: true
+          files: |
+            app/build/outputs/apk/release/app-release.apk
+            app/build/outputs/apk/release/app-release.apk.sha256
+
+      - name: Send mandatory update notification after publication
+        env:
+          ACCESS_TOKEN: ${{ steps.firebase-auth.outputs.access_token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION_NAME=$(sed -n "s/^[[:space:]]*versionName[[:space:]]*['\"]\([^'\"]*\)['\"].*/\1/p" app/build.gradle | head -n 1)
+          VERSION_CODE=$(sed -n "s/^[[:space:]]*versionCode[[:space:]]*\([0-9][0-9]*\).*/\1/p" app/build.gradle | head -n 1)
+          APK_SHA256=$(cat app/build/outputs/apk/release/app-release.apk.sha256)
+          APK_URL="https://github.com/masterweb801/Rivune/releases/download/${GITHUB_REF_NAME}/app-release.apk"
+          jq -n \
+            --arg version "$VERSION_NAME" --arg code "$VERSION_CODE" \
+            --arg url "$APK_URL" --arg hash "${APK_SHA256,,}" \
+            '{
+              message: {
+                topic: "rivune-updates",
+                data: {
+                  type: "update_required", category: "updates",
+                  version: $version, version_code: $code,
+                  apk_url: $url, apk_sha256: $hash,
+                  title: "RIVUNE update required",
+                  body: ("RIVUNE " + $version + " is ready. Update now to continue listening.")
+                },
+                android: { priority: "HIGH", ttl: "86400s" }
+              }
+            }' > "$RUNNER_TEMP/fcm-message.json"
+
+          for attempt in 1 2 3 4 5; do
+            if curl --fail --silent --show-error \
+              -X POST "https://fcm.googleapis.com/v1/projects/rivune-ee193/messages:send" \
+              -H "Authorization: Bearer $ACCESS_TOKEN" \
+              -H "Content-Type: application/json; charset=UTF-8" \
+              --data-binary @"$RUNNER_TEMP/fcm-message.json"; then
+              echo "Sent mandatory RIVUNE $VERSION_NAME update message to topic rivune-updates."
+              exit 0
+            fi
+            if [[ "$attempt" -lt 5 ]]; then
+              echo "FCM send attempt $attempt failed; retrying in 15 seconds..."
+              sleep 15
+            fi
+          done
+          echo "::error::Release is public, but FCM failed after 5 attempts."
+          exit 1
