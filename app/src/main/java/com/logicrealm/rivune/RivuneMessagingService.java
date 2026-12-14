@@ -8,6 +8,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
+import android.media.AudioAttributes;
+import android.net.Uri;
 import android.os.Build;
 
 import androidx.annotation.NonNull;
@@ -30,8 +32,9 @@ public class RivuneMessagingService extends FirebaseMessagingService {
     private static final String APK_PREFIX =
             "https://github.com/masterweb801/rivune/releases/download/";
 
-    public static final String CHANNEL_UPDATES = "rivune_updates";
-    public static final String CHANNEL_ANNOUNCEMENTS = "rivune_announcements";
+    // Versioned IDs are intentional: Android locks a channel's sound after creation.
+    public static final String CHANNEL_UPDATES = "rivune_updates_v2";
+    public static final String CHANNEL_ANNOUNCEMENTS = "rivune_announcements_v2";
     public static final String CHANNEL_MAINTENANCE = "rivune_maintenance";
     public static final String CHANNEL_GENERAL = "rivune_general";
 
@@ -41,10 +44,25 @@ public class RivuneMessagingService extends FirebaseMessagingService {
                 (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (manager == null) return;
 
-        manager.createNotificationChannel(new NotificationChannel(
-                CHANNEL_UPDATES, "App updates", NotificationManager.IMPORTANCE_HIGH));
-        manager.createNotificationChannel(new NotificationChannel(
-                CHANNEL_ANNOUNCEMENTS, "Announcements", NotificationManager.IMPORTANCE_DEFAULT));
+        Uri signatureSound = Uri.parse("android.resource://" + context.getPackageName()
+                + "/" + R.raw.rivune_notification);
+        AudioAttributes soundAttributes = new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build();
+
+        NotificationChannel updates = new NotificationChannel(
+                CHANNEL_UPDATES, "RIVUNE Updates", NotificationManager.IMPORTANCE_HIGH);
+        updates.setDescription("Important RIVUNE app update notifications.");
+        updates.setSound(signatureSound, soundAttributes);
+        manager.createNotificationChannel(updates);
+
+        NotificationChannel announcements = new NotificationChannel(
+                CHANNEL_ANNOUNCEMENTS, "RIVUNE Announcements",
+                NotificationManager.IMPORTANCE_DEFAULT);
+        announcements.setDescription("News and announcements from RIVUNE.");
+        announcements.setSound(signatureSound, soundAttributes);
+        manager.createNotificationChannel(announcements);
         manager.createNotificationChannel(new NotificationChannel(
                 CHANNEL_MAINTENANCE, "Maintenance", NotificationManager.IMPORTANCE_HIGH));
         manager.createNotificationChannel(new NotificationChannel(
@@ -174,6 +192,13 @@ public class RivuneMessagingService extends FirebaseMessagingService {
                         ? Notification.CATEGORY_SYSTEM : Notification.CATEGORY_MESSAGE);
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            Uri signatureSound = Uri.parse("android.resource://" + getPackageName()
+                    + "/" + R.raw.rivune_notification);
+            AudioAttributes soundAttributes = new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build();
+            builder.setSound(signatureSound, soundAttributes);
             builder.setPriority(updateRequired
                     ? Notification.PRIORITY_HIGH : Notification.PRIORITY_DEFAULT);
         }
