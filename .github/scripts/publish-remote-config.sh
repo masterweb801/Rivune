@@ -27,7 +27,9 @@ TEMPLATE="$(mktemp)"
 UPDATED="$(mktemp)"
 trap 'rm -f "$HEADERS" "$TEMPLATE" "$UPDATED"' EXIT
 
-curl --fail --silent --show-error \
+# Firebase requires gzip negotiation for the Remote Config GET response to include ETag.
+# --compressed sends Accept-Encoding and transparently decompresses the JSON body.
+curl --compressed --fail --silent --show-error \
   -H "Authorization: Bearer $ACCESS_TOKEN" \
   -H "Accept: application/json" \
   -D "$HEADERS" "$API" -o "$TEMPLATE"
