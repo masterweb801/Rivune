@@ -69,19 +69,30 @@ public class RivuneMessagingService extends FirebaseMessagingService {
                 CHANNEL_GENERAL, "General", NotificationManager.IMPORTANCE_DEFAULT));
     }
 
+    /** Subscribe to both topics; failures are recorded and retried on the next launch. */
+    public static void subscribeToTopics(Context context) {
+        final SharedPreferences prefs = context.getApplicationContext()
+                .getSharedPreferences("rivune_notifications", Context.MODE_PRIVATE);
+        for (final String topic : new String[]{UPDATE_TOPIC, "rivune-announcements"}) {
+            com.google.firebase.messaging.FirebaseMessaging.getInstance()
+                    .subscribeToTopic(topic)
+                    .addOnCompleteListener(task -> prefs.edit()
+                            .putBoolean("subscribed_" + topic, task.isSuccessful()).apply());
+        }
+    }
+
     @Override
     public void onNewToken(@NonNull String token) {
-        // Topic membership is maintained by FCM; re-subscribe after token rotation.
-        com.google.firebase.messaging.FirebaseMessaging.getInstance()
-                .subscribeToTopic(UPDATE_TOPIC);
-        com.google.firebase.messaging.FirebaseMessaging.getInstance()
-                .subscribeToTopic("rivune-announcements");
+        // Topic membership is tied to the token; re-subscribe after rotation.
+        subscribeToTopics(this);
     }
 
     @Override
     public void onMessageReceived(@NonNull RemoteMessage remoteMessage) {
         Map<String, String> data = remoteMessage.getData();
-        if (data == null || data.isEmpty()) return;
+        if (data == null) data = java.util.Collections.emptyMap();
+        RemoteMessage.Notification display = remoteMessage.getNotification();
+        if (data.isEmpty() && display == null) return;
 
         String type = data.get("type");
         String category = data.get("category");
@@ -90,6 +101,11 @@ public class RivuneMessagingService extends FirebaseMessagingService {
 
         String title = clean(data.get("title"));
         String body = clean(data.get("body"));
+        if (display != null) {
+            // Foreground delivery of a notification-payload message.
+            if (title.isEmpty()) title = clean(display.getTitle());
+            if (body.isEmpty()) body = clean(display.getBody());
+        }
         boolean updateRequired = requestedUpdate && persistMandatoryUpdate(data);
         if (requestedUpdate && !updateRequired) {
             // Never display an update-required notice unless a valid, newer
@@ -182,7 +198,8 @@ public class RivuneMessagingService extends FirebaseMessagingService {
         Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? new Notification.Builder(this, channelId)
                 : new Notification.Builder(this);
-        builder.setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
+        builder.setSmallIcon(R.drawable.ic_stat_rivune)
+                .setColor(getResources().getColor(R.color.rivune_accent))
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(new Notification.BigTextStyle().bigText(body))

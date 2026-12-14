@@ -10,4 +10,5 @@
     <color name="rivune_muted">#A7A0B8</color>
     <color name="rivune_success">#48D6A0</color>
     <color name="rivune_error">#FF6B83</color>
+    <color name="rivune_accent">#6844C5</color>
 </resources>

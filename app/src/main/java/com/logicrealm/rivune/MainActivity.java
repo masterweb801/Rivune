@@ -144,9 +144,9 @@ public class MainActivity extends ComponentActivity {
         setContentView(root);
         applySafeAreaInsets();
         RivuneMessagingService.createNotificationChannels(this);
-        FirebaseMessaging.getInstance().subscribeToTopic("rivune-updates");
-        // Keep general announcements separate from mandatory update broadcasts.
-        FirebaseMessaging.getInstance().subscribeToTopic("rivune-announcements");
+        // Updates and announcements are separate topics; this also records success
+        // and is retried on every launch until FCM confirms the subscription.
+        RivuneMessagingService.subscribeToTopics(this);
 
         scheduleVersionChecks();
         refreshRemoteConfig();
@@ -837,7 +837,7 @@ public class MainActivity extends ComponentActivity {
                     if (playbackBridge != null) playbackBridge.onPageFinished(url);
                     if (isTrustedUrl(url)) {
                         splashPageLoaded = true;
-                        requestNotificationPermissionIfNeeded();
+                        NotificationSetup.onAppReady(MainActivity.this);
                         hideSplashScreen();
                     }
                 }
@@ -907,15 +907,10 @@ public class MainActivity extends ComponentActivity {
         ));
     }
 
-    private void requestNotificationPermissionIfNeeded() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return;
-        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
-                == android.content.pm.PackageManager.PERMISSION_GRANTED) return;
-        SharedPreferences prefs = getSharedPreferences("rivune_notifications", MODE_PRIVATE);
-        if (prefs.getBoolean("permission_prompted", false)) return;
-        prefs.edit().putBoolean("permission_prompted", true).apply();
-        requestPermissions(
-                new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 7101);
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        NotificationSetup.onPermissionResult(this, requestCode, grantResults);
     }
 
     private boolean isNetworkAvailable() {
