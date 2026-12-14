@@ -32,9 +32,13 @@ curl --fail --silent --show-error \
   -H "Accept: application/json" \
   -D "$HEADERS" "$API" -o "$TEMPLATE"
 
-ETAG="$(awk 'BEGIN{IGNORECASE=1} /^ETag:/ {sub(/\r$/, ""); sub(/^[^:]*:[[:space:]]*/, ""); value=$0} END{print value}' "$HEADERS")"
+# HTTP header names are case-insensitive. Compare explicitly instead of
+# relying on the non-portable awk IGNORECASE extension.
+ETAG="$(awk 'tolower($1) == "etag:" {gsub(/\r/, "", $2); value=$2} END {print value}' "$HEADERS")"
 if [[ -z "$ETAG" ]]; then
-  echo "::error::Firebase Remote Config did not return an ETag"
+  HTTP_STATUS="$(awk '/^HTTP\// {status=$0} END {print status}' "$HEADERS")"
+  HEADER_NAMES="$(awk 'NF && $1 ~ /:$/ {name=$1; sub(/:$/, "", name); print name}' "$HEADERS" | sort -fu | paste -sd ', ' -)"
+  echo "::error::Firebase Remote Config response had no readable ETag. HTTP status: ${HTTP_STATUS:-unknown}. Response headers: ${HEADER_NAMES:-none}"
   exit 1
 fi
 
