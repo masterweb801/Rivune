@@ -397,7 +397,7 @@ public class MainActivity extends ComponentActivity {
      */
     private void downloadAndVerifyApk(String apkUrl, String expectedSha256,
                                       TextView details, Button button) {
-        if (apkUrl == null || !apkUrl.startsWith(
+        if (apkUrl == null || !apkUrl.toLowerCase(java.util.Locale.ROOT).startsWith(
                 "https://github.com/masterweb801/rivune/releases/download/")
                 || expectedSha256 == null
                 || !expectedSha256.matches("(?i)^[a-f0-9]{64}$")) {
