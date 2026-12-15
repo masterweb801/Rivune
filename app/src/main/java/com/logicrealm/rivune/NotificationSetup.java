@@ -8,17 +8,14 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
-import android.os.PowerManager;
 import android.provider.Settings;
 
 import androidx.core.app.NotificationManagerCompat;
 
-import java.util.Locale;
-
 /**
  * Keeps notifications deliverable the way production apps do: asks for the
  * Android 13+ permission with a rationale, sends users to system settings after
- * a permanent denial, and (once) suggests lifting aggressive OEM battery limits.
+ * a permanent denial.
  * Every prompt is rate-limited so it never nags.
  */
 final class NotificationSetup {
@@ -26,7 +23,6 @@ final class NotificationSetup {
     private static final String PREFS = "rivune_notifications";
     private static final String KEY_REQUESTS = "permission_requests";
     private static final String KEY_LAST_SETTINGS_PROMPT = "settings_prompt_at";
-    private static final String KEY_BATTERY_PROMPTED = "battery_prompted";
     private static final long SETTINGS_PROMPT_INTERVAL_MS = 7L * 24 * 60 * 60 * 1000;
     private static boolean checkedThisProcess;
 
@@ -65,9 +61,7 @@ final class NotificationSetup {
 
         if (!NotificationManagerCompat.from(activity).areNotificationsEnabled()) {
             promptOpenSettings(activity, prefs);
-            return;
         }
-        maybeSuggestBatterySettings(activity, prefs);
     }
 
     static void onPermissionResult(Activity activity, int requestCode, int[] results) {
@@ -77,8 +71,6 @@ final class NotificationSetup {
         if (granted) {
             RivuneMessagingService.createNotificationChannels(activity);
             RivuneMessagingService.subscribeToTopics(activity);
-            maybeSuggestBatterySettings(activity,
-                    activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE));
         }
     }
 
@@ -125,37 +117,5 @@ final class NotificationSetup {
             activity.startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     Uri.parse("package:" + activity.getPackageName())));
         } catch (Exception ignored) { }
-    }
-
-    private static boolean isAggressiveOem() {
-        String maker = (Build.MANUFACTURER == null ? "" : Build.MANUFACTURER)
-                .toLowerCase(Locale.ROOT);
-        return maker.contains("xiaomi") || maker.contains("redmi") || maker.contains("poco")
-                || maker.contains("oppo") || maker.contains("realme") || maker.contains("vivo")
-                || maker.contains("huawei") || maker.contains("honor")
-                || maker.contains("oneplus") || maker.contains("samsung")
-                || maker.contains("tecno") || maker.contains("infinix") || maker.contains("itel");
-    }
-
-    private static void maybeSuggestBatterySettings(Activity activity, SharedPreferences prefs) {
-        if (prefs.getBoolean(KEY_BATTERY_PROMPTED, false) || !isAggressiveOem()
-                || activity.isFinishing()) return;
-        PowerManager pm = (PowerManager) activity.getSystemService(Context.POWER_SERVICE);
-        if (pm != null && pm.isIgnoringBatteryOptimizations(activity.getPackageName())) return;
-        prefs.edit().putBoolean(KEY_BATTERY_PROMPTED, true).apply();
-        new AlertDialog.Builder(activity)
-                .setTitle("Get notifications on time")
-                .setMessage("Your phone may delay notifications to save battery. For reliable "
-                        + "delivery, set RIVUNE's battery usage to \"Unrestricted\" (and allow "
-                        + "auto-start if your phone has that option).")
-                .setPositiveButton("Open settings", (d, w) -> {
-                    try {
-                        activity.startActivity(new Intent(
-                                Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
-                    } catch (Exception e) {
-                        openAppDetails(activity);
-                    }
-                })
-                .setNegativeButton("Not now", null).show();
     }
 }
