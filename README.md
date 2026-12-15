@@ -19,6 +19,7 @@ RIVUNE for Android is the native Android companion for the hosted RIVUNE music-s
 - Uses a Media3 playback service for background audio and system media controls.
 - Supports Android media-session integration for notification and lock-screen controls.
 - Includes a branded launch splash screen.
+- Home-screen widget (resizable): current song and artwork with previous, play/pause and next. When nothing is playing, its play button opens RIVUNE and starts a random shuffle.
 
 ## Architecture
 

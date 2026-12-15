@@ -54,6 +54,7 @@ public final class PlaybackService extends MediaSessionService {
     private MediaSession mediaSession;
     private ShuffleCoordinator shuffle;
     private SleepTimer sleepTimer;
+    private RivuneWidgetUpdater widgetUpdater;
 
     @Override
     public void onCreate() {
@@ -133,16 +134,21 @@ public final class PlaybackService extends MediaSessionService {
                 new Intent(this, MainActivity.class),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
+        // Notification/lock-screen artwork must use the same cookie/UA
+        // data source as the audio, or the host may answer with a challenge page.
+        DataSourceBitmapLoader bitmapLoader = new DataSourceBitmapLoader.Builder(this)
+                .setDataSourceFactory(dataSourceFactory)
+                .build();
         mediaSession = new MediaSession.Builder(this, player)
                 .setId("rivune-playback")
                 .setSessionActivity(sessionActivity)
-                // Notification/lock-screen artwork must use the same cookie/UA
-                // data source as the audio, or the host may answer with a challenge page.
-                .setBitmapLoader(new DataSourceBitmapLoader.Builder(this)
-                        .setDataSourceFactory(dataSourceFactory)
-                        .build())
+                .setBitmapLoader(bitmapLoader)
                 .setCallback(new BridgeSessionCallback())
                 .build();
+
+        // Keeps the home-screen widget in step with what is playing.
+        widgetUpdater = new RivuneWidgetUpdater(this, player, bitmapLoader);
+        widgetUpdater.start();
     }
 
     @Override
@@ -236,6 +242,10 @@ public final class PlaybackService extends MediaSessionService {
     @Override
     public void onDestroy() {
         stopPlaybackImmediately();
+        if (widgetUpdater != null) {
+            widgetUpdater.release();
+            widgetUpdater = null;
+        }
         if (sleepTimer != null) {
             if (player != null) player.removeListener(sleepTimer);
             sleepTimer.release();

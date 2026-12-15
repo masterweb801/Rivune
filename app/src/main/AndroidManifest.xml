@@ -74,6 +74,24 @@
             </intent-filter>
         </service>
 
+        <!-- Home-screen widget: now playing and transport controls. -->
+        <receiver
+            android:name="com.logicrealm.rivune.RivuneWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/rivune_widget_info" />
+        </receiver>
+
+        <!-- Not exported: only the widget's own PendingIntents can control playback. -->
+        <receiver
+            android:name="com.logicrealm.rivune.RivuneWidgetActionReceiver"
+            android:exported="false" />
+
         <service
             android:name="com.logicrealm.rivune.RivuneMessagingService"
             android:exported="false">
