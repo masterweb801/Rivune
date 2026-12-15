@@ -797,6 +797,11 @@ public class MainActivity extends ComponentActivity {
                 public void onExternalAuthRequested(String provider) {
                     startExternalAuth(provider);
                 }
+
+                @Override
+                public void onShareRequested(String title, String text, String url) {
+                    shareLink(title, text, url);
+                }
             });
             webView.addJavascriptInterface(playbackBridge, "RivuneNative");
 
@@ -1228,6 +1233,21 @@ public class MainActivity extends ComponentActivity {
             startActivity(browser);
         } catch (ActivityNotFoundException error) {
             Toast.makeText(this, "No browser found to log in with.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** Opens Android's share sheet (WhatsApp, Telegram, ...) for a RIVUNE link the page asked to share. */
+    private void shareLink(String title, String text, String url) {
+        if (!isTrustedUrl(url)) return;
+        String body = (text == null || text.isEmpty()) ? url : text + "\n" + url;
+        Intent send = new Intent(Intent.ACTION_SEND);
+        send.setType("text/plain");
+        send.putExtra(Intent.EXTRA_TEXT, body);
+        if (title != null && !title.isEmpty()) send.putExtra(Intent.EXTRA_SUBJECT, title);
+        try {
+            startActivity(Intent.createChooser(send, "Share playlist"));
+        } catch (ActivityNotFoundException | SecurityException error) {
+            Toast.makeText(this, "No app available to share with.", Toast.LENGTH_LONG).show();
         }
     }
 

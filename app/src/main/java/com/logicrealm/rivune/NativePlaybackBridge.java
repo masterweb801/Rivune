@@ -233,6 +233,9 @@ final class NativePlaybackBridge {
 
         /** The page asked to log in with a provider; sign-in runs in the system browser. */
         void onExternalAuthRequested(String provider);
+
+        /** The page asked to share a link through Android's own share sheet. */
+        void onShareRequested(String title, String text, String url);
     }
 
     private Host host;
@@ -388,6 +391,7 @@ final class NativePlaybackBridge {
             capabilities.put("softReload");
             capabilities.put("externalAuth");
             capabilities.put("sleepTimer");
+            capabilities.put("nativeShare");
             info.put("capabilities", capabilities);
         } catch (JSONException ignored) {
             // Constant keys; cannot fail.
@@ -484,6 +488,16 @@ final class NativePlaybackBridge {
                     }
                     break;
                 }
+                case "share": {
+                    String url = payload.optString("url", "");
+                    if (host != null && TrackMedia.isTrustedPage(url)) {
+                        host.onShareRequested(
+                                truncate(payload.optString("title", ""), 120),
+                                truncate(payload.optString("text", ""), 300),
+                                url);
+                    }
+                    break;
+                }
                 case "pageSettled":
                     if (host != null) host.onPageSettled();
                     break;
@@ -548,6 +562,11 @@ final class NativePlaybackBridge {
         } catch (JSONException | IllegalArgumentException error) {
             publishError("INVALID_MESSAGE", "RIVUNE sent an invalid playback message", null, true);
         }
+    }
+
+    private static String truncate(String value, int max) {
+        if (value == null) return "";
+        return value.length() > max ? value.substring(0, max) : value;
     }
 
     private void handleQueueChanged(JSONObject payload) {
