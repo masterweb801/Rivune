@@ -55,8 +55,9 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="rivune" android:host="auth" />
             </intent-filter>
-            <!-- Shared playlist links: https://rivune.page.gd/?pl=<token> -->
-            <intent-filter>
+            <!-- Shared playlist links: https://rivune.page.gd/?pl=<token>
+                 Verified through https://rivune.page.gd/.well-known/assetlinks.json -->
+            <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
