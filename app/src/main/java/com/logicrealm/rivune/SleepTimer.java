@@ -4,6 +4,7 @@ import android.os.Handler;
 import android.os.Looper;
 
 import androidx.media3.common.Player;
+import androidx.media3.exoplayer.ExoPlayer;
 
 /**
  * Service-owned sleep timer. It lives next to the player so it keeps working with the screen
@@ -39,14 +40,14 @@ final class SleepTimer implements Player.Listener {
         return currentStatus;
     }
 
-    private final Player player;
+    private final ExoPlayer player;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private long endsAtUptimeMs;
     private boolean endOfTrackMode;
     private boolean fading;
     private float volumeBeforeFade = 1f;
 
-    SleepTimer(Player player) {
+    SleepTimer(ExoPlayer player) {
         this.player = player;
     }
 
