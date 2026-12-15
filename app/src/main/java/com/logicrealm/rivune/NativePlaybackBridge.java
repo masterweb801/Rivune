@@ -233,6 +233,9 @@ final class NativePlaybackBridge {
 
         /** The page asked to log in with a provider; sign-in runs in the system browser. */
         void onExternalAuthRequested(String provider);
+
+        /** The page asked to share a link through Android's own share sheet. */
+        void onShareRequested(String title, String text, String url);
     }
 
     private Host host;
@@ -387,6 +390,8 @@ final class NativePlaybackBridge {
             capabilities.put("appRefresh");
             capabilities.put("softReload");
             capabilities.put("externalAuth");
+            capabilities.put("sleepTimer");
+            capabilities.put("nativeShare");
             info.put("capabilities", capabilities);
         } catch (JSONException ignored) {
             // Constant keys; cannot fail.
@@ -483,6 +488,16 @@ final class NativePlaybackBridge {
                     }
                     break;
                 }
+                case "share": {
+                    String url = payload.optString("url", "");
+                    if (host != null && TrackMedia.isTrustedPage(url)) {
+                        host.onShareRequested(
+                                truncate(payload.optString("title", ""), 120),
+                                truncate(payload.optString("text", ""), 300),
+                                url);
+                    }
+                    break;
+                }
                 case "pageSettled":
                     if (host != null) host.onPageSettled();
                     break;
@@ -520,6 +535,19 @@ final class NativePlaybackBridge {
                     applyRepeatMode(payload.optString("mode", "loop-all"));
                     publishState(true);
                     break;
+                case "sleepTimer": {
+                    Bundle args = new Bundle();
+                    String mode = payload.optString("mode", "off");
+                    args.putString(SleepTimer.ARG_MODE,
+                            "duration".equals(mode) || "end".equals(mode) ? mode : "off");
+                    args.putLong(SleepTimer.ARG_DURATION_MS,
+                            Math.max(0L, payload.optLong("durationMs", 0L)));
+                    controller.sendCustomCommand(
+                            new SessionCommand(SleepTimer.CMD_SET, Bundle.EMPTY), args);
+                    // The command runs in the service; give it a moment, then report the result.
+                    mainHandler.postDelayed(() -> publishState(false), 150L);
+                    break;
+                }
                 case "shuffleChanged":
                     // Never use Media3's built-in shuffle order: the website's
                     // cursor shuffle is the only shuffle. Leaving shuffle stops it.
@@ -534,6 +562,11 @@ final class NativePlaybackBridge {
         } catch (JSONException | IllegalArgumentException error) {
             publishError("INVALID_MESSAGE", "RIVUNE sent an invalid playback message", null, true);
         }
+    }
+
+    private static String truncate(String value, int max) {
+        if (value == null) return "";
+        return value.length() > max ? value.substring(0, max) : value;
     }
 
     private void handleQueueChanged(JSONObject payload) {
@@ -924,6 +957,14 @@ final class NativePlaybackBridge {
                 session.put("cursor", status.cursor);
                 session.put("wrapped", status.wrapped);
                 state.put("shuffleSession", session);
+            }
+
+            SleepTimer.Status sleep = SleepTimer.status();
+            if (sleep.active) {
+                JSONObject timer = new JSONObject();
+                timer.put("endOfTrack", sleep.endOfTrack);
+                timer.put("endsAt", sleep.endsAtWallClockMs);
+                state.put("sleepTimer", timer);
             }
 
             if (full) {

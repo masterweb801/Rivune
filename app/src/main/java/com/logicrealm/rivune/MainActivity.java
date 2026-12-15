@@ -74,6 +74,9 @@ public class MainActivity extends ComponentActivity {
 
     private static final String START_URL = "https://rivune.page.gd/";
 
+    /** Sent by the home-screen widget's play button when nothing is queued. */
+    static final String ACTION_WIDGET_SHUFFLE = "com.logicrealm.rivune.WIDGET_SHUFFLE";
+
     // Login runs in the system browser and returns through rivune://auth?code=...
     private static final String AUTH_PREFS = "rivune_auth";
     private static final String PREF_AUTH_NONCE = "nonce";
@@ -797,6 +800,11 @@ public class MainActivity extends ComponentActivity {
                 public void onExternalAuthRequested(String provider) {
                     startExternalAuth(provider);
                 }
+
+                @Override
+                public void onShareRequested(String title, String text, String url) {
+                    shareLink(title, text, url);
+                }
             });
             webView.addJavascriptInterface(playbackBridge, "RivuneNative");
 
@@ -1231,9 +1239,71 @@ public class MainActivity extends ComponentActivity {
         }
     }
 
+    /** Opens Android's share sheet (WhatsApp, Telegram, ...) for a RIVUNE link the page asked to share. */
+    private void shareLink(String title, String text, String url) {
+        if (!isTrustedUrl(url)) return;
+        String body = (text == null || text.isEmpty()) ? url : text + "\n" + url;
+        Intent send = new Intent(Intent.ACTION_SEND);
+        send.setType("text/plain");
+        send.putExtra(Intent.EXTRA_TEXT, body);
+        if (title != null && !title.isEmpty()) send.putExtra(Intent.EXTRA_SUBJECT, title);
+        try {
+            startActivity(Intent.createChooser(send, "Share playlist"));
+        } catch (ActivityNotFoundException | SecurityException error) {
+            Toast.makeText(this, "No app available to share with.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** Widget play button with nothing queued: open RIVUNE and start a random shuffle. */
+    private boolean handleWidgetIntent(Intent intent) {
+        if (intent == null || !ACTION_WIDGET_SHUFFLE.equals(intent.getAction())) return false;
+        intent.setAction(null); // handle each tap once, even if the activity is recreated
+        if (webView != null && splashPageLoaded) {
+            // The page is already running: ask it to start shuffling.
+            webView.evaluateJavascript("window.RivuneApp&&window.RivuneApp.playRandom"
+                    + "&&window.RivuneApp.playRandom();", null);
+            return true;
+        }
+        // Cold start (or still loading): the page starts shuffling itself once it is ready.
+        String url = START_URL + "?play=shuffle";
+        if (webView != null) {
+            java.util.Map<String, String> headers = new java.util.HashMap<>();
+            headers.put("X-Rivune-App", "1");
+            webView.loadUrl(url, headers);
+        } else {
+            pendingStartUrl = url;
+        }
+        return true;
+    }
+
+    private static final java.util.regex.Pattern SHARE_TOKEN =
+            java.util.regex.Pattern.compile("[0-9a-f]{32}");
+
+    /** https://rivune.page.gd/?pl=<token>: open a shared playlist inside the app. */
+    private boolean handleShareIntent(Intent intent) {
+        if (intent == null) return false;
+        Uri data = intent.getData();
+        if (data == null || !"https".equalsIgnoreCase(data.getScheme())
+                || !"rivune.page.gd".equalsIgnoreCase(data.getHost())) return false;
+        String token = data.getQueryParameter("pl");
+        intent.setData(null); // handle each link once
+        if (token == null || !SHARE_TOKEN.matcher(token).matches()) return false;
+        String url = START_URL + "?pl=" + token;
+        if (webView != null) {
+            java.util.Map<String, String> headers = new java.util.HashMap<>();
+            headers.put("X-Rivune-App", "1");
+            webView.loadUrl(url, headers);
+        } else {
+            pendingStartUrl = url;
+        }
+        return true;
+    }
+
     /** rivune://auth?code=...: trade the one-time code for a session inside this WebView. */
     private void handleAuthIntent(Intent intent) {
         if (intent == null) return;
+        if (handleWidgetIntent(intent)) return;
+        if (handleShareIntent(intent)) return;
         Uri data = intent.getData();
         if (data == null || !"rivune".equals(data.getScheme()) || !"auth".equals(data.getHost())) return;
         intent.setData(null); // handle each link once, even if the activity is recreated

@@ -55,6 +55,14 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="rivune" android:host="auth" />
             </intent-filter>
+            <!-- Shared playlist links: https://rivune.page.gd/?pl=<token>
+                 Verified through https://rivune.page.gd/.well-known/assetlinks.json -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="rivune.page.gd" android:pathPrefix="/" />
+            </intent-filter>
         </activity>
 
         <service
@@ -65,6 +73,24 @@
                 <action android:name="androidx.media3.session.MediaSessionService" />
             </intent-filter>
         </service>
+
+        <!-- Home-screen widget: now playing and transport controls. -->
+        <receiver
+            android:name="com.logicrealm.rivune.RivuneWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/rivune_widget_info" />
+        </receiver>
+
+        <!-- Not exported: only the widget's own PendingIntents can control playback. -->
+        <receiver
+            android:name="com.logicrealm.rivune.RivuneWidgetActionReceiver"
+            android:exported="false" />
 
         <service
             android:name="com.logicrealm.rivune.RivuneMessagingService"
