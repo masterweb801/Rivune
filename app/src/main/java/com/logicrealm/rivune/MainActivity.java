@@ -1231,9 +1231,33 @@ public class MainActivity extends ComponentActivity {
         }
     }
 
+    private static final java.util.regex.Pattern SHARE_TOKEN =
+            java.util.regex.Pattern.compile("[0-9a-f]{32}");
+
+    /** https://rivune.page.gd/?pl=<token>: open a shared playlist inside the app. */
+    private boolean handleShareIntent(Intent intent) {
+        if (intent == null) return false;
+        Uri data = intent.getData();
+        if (data == null || !"https".equalsIgnoreCase(data.getScheme())
+                || !"rivune.page.gd".equalsIgnoreCase(data.getHost())) return false;
+        String token = data.getQueryParameter("pl");
+        intent.setData(null); // handle each link once
+        if (token == null || !SHARE_TOKEN.matcher(token).matches()) return false;
+        String url = START_URL + "?pl=" + token;
+        if (webView != null) {
+            java.util.Map<String, String> headers = new java.util.HashMap<>();
+            headers.put("X-Rivune-App", "1");
+            webView.loadUrl(url, headers);
+        } else {
+            pendingStartUrl = url;
+        }
+        return true;
+    }
+
     /** rivune://auth?code=...: trade the one-time code for a session inside this WebView. */
     private void handleAuthIntent(Intent intent) {
         if (intent == null) return;
+        if (handleShareIntent(intent)) return;
         Uri data = intent.getData();
         if (data == null || !"rivune".equals(data.getScheme()) || !"auth".equals(data.getHost())) return;
         intent.setData(null); // handle each link once, even if the activity is recreated
