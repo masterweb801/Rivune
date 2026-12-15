@@ -53,6 +53,7 @@ public final class PlaybackService extends MediaSessionService {
     private ExoPlayer player;
     private MediaSession mediaSession;
     private ShuffleCoordinator shuffle;
+    private SleepTimer sleepTimer;
 
     @Override
     public void onCreate() {
@@ -123,6 +124,8 @@ public final class PlaybackService extends MediaSessionService {
 
         shuffle = new ShuffleCoordinator(player);
         player.addListener(shuffle);
+        sleepTimer = new SleepTimer(player);
+        player.addListener(sleepTimer);
 
         PendingIntent sessionActivity = PendingIntent.getActivity(
                 this,
@@ -166,6 +169,7 @@ public final class PlaybackService extends MediaSessionService {
                     .buildUpon()
                     .add(new SessionCommand(ShuffleCoordinator.CMD_START, Bundle.EMPTY))
                     .add(new SessionCommand(ShuffleCoordinator.CMD_STOP, Bundle.EMPTY))
+                    .add(new SessionCommand(SleepTimer.CMD_SET, Bundle.EMPTY))
                     .build();
             return new MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                     .setAvailableSessionCommands(commands)
@@ -178,6 +182,12 @@ public final class PlaybackService extends MediaSessionService {
                 MediaSession.ControllerInfo controller,
                 SessionCommand customCommand,
                 Bundle args) {
+            if (sleepTimer != null && SleepTimer.CMD_SET.equals(customCommand.customAction)) {
+                sleepTimer.set(
+                        args.getString(SleepTimer.ARG_MODE, "off"),
+                        args.getLong(SleepTimer.ARG_DURATION_MS, 0L));
+                return Futures.immediateFuture(new SessionResult(SessionResult.RESULT_SUCCESS));
+            }
             if (shuffle != null) {
                 if (ShuffleCoordinator.CMD_START.equals(customCommand.customAction)) {
                     shuffle.start(
@@ -209,6 +219,9 @@ public final class PlaybackService extends MediaSessionService {
     }
 
     private void stopPlaybackImmediately() {
+        if (sleepTimer != null) {
+            sleepTimer.cancel();
+        }
         if (shuffle != null) {
             shuffle.stop();
         }
@@ -223,6 +236,11 @@ public final class PlaybackService extends MediaSessionService {
     @Override
     public void onDestroy() {
         stopPlaybackImmediately();
+        if (sleepTimer != null) {
+            if (player != null) player.removeListener(sleepTimer);
+            sleepTimer.release();
+            sleepTimer = null;
+        }
         if (shuffle != null) {
             if (player != null) player.removeListener(shuffle);
             shuffle.release();

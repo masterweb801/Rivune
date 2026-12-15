@@ -387,6 +387,7 @@ final class NativePlaybackBridge {
             capabilities.put("appRefresh");
             capabilities.put("softReload");
             capabilities.put("externalAuth");
+            capabilities.put("sleepTimer");
             info.put("capabilities", capabilities);
         } catch (JSONException ignored) {
             // Constant keys; cannot fail.
@@ -520,6 +521,19 @@ final class NativePlaybackBridge {
                     applyRepeatMode(payload.optString("mode", "loop-all"));
                     publishState(true);
                     break;
+                case "sleepTimer": {
+                    Bundle args = new Bundle();
+                    String mode = payload.optString("mode", "off");
+                    args.putString(SleepTimer.ARG_MODE,
+                            "duration".equals(mode) || "end".equals(mode) ? mode : "off");
+                    args.putLong(SleepTimer.ARG_DURATION_MS,
+                            Math.max(0L, payload.optLong("durationMs", 0L)));
+                    controller.sendCustomCommand(
+                            new SessionCommand(SleepTimer.CMD_SET, Bundle.EMPTY), args);
+                    // The command runs in the service; give it a moment, then report the result.
+                    mainHandler.postDelayed(() -> publishState(false), 150L);
+                    break;
+                }
                 case "shuffleChanged":
                     // Never use Media3's built-in shuffle order: the website's
                     // cursor shuffle is the only shuffle. Leaving shuffle stops it.
@@ -924,6 +938,14 @@ final class NativePlaybackBridge {
                 session.put("cursor", status.cursor);
                 session.put("wrapped", status.wrapped);
                 state.put("shuffleSession", session);
+            }
+
+            SleepTimer.Status sleep = SleepTimer.status();
+            if (sleep.active) {
+                JSONObject timer = new JSONObject();
+                timer.put("endOfTrack", sleep.endOfTrack);
+                timer.put("endsAt", sleep.endsAtWallClockMs);
+                state.put("sleepTimer", timer);
             }
 
             if (full) {
