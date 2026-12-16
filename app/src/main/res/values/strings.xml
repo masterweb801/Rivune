@@ -3,6 +3,7 @@
     <string name="rivune_playback_channel">RIVUNE playback</string>
     <string name="widget_label">RIVUNE</string>
     <string name="widget_description">Now playing, with previous, play/pause and next</string>
+    <string name="widget_label_playing">NOW PLAYING</string>
     <string name="widget_idle_hint">Tap play to shuffle</string>
     <string name="widget_cd_artwork">Album artwork</string>
     <string name="widget_cd_previous">Previous song</string>

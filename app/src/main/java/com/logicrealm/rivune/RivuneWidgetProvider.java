@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.SizeF;
+import android.view.KeyEvent;
 import android.view.View;
 import android.widget.RemoteViews;
 
@@ -26,14 +27,22 @@ public final class RivuneWidgetProvider extends AppWidgetProvider {
     @Override
     public void onUpdate(Context context, AppWidgetManager manager, int[] appWidgetIds) {
         for (int id : appWidgetIds) {
-            manager.updateAppWidget(id, build(context, manager, id));
+            safeUpdate(manager, id, build(context, manager, id));
+        }
+    }
+
+    private static void safeUpdate(AppWidgetManager manager, int id, RemoteViews views) {
+        try {
+            manager.updateAppWidget(id, views);
+        } catch (RuntimeException e) {
+            // e.g. a binder payload that is too large on some launchers; keep the old view.
         }
     }
 
     @Override
     public void onAppWidgetOptionsChanged(Context context, AppWidgetManager manager,
             int appWidgetId, Bundle newOptions) {
-        manager.updateAppWidget(appWidgetId, build(context, manager, appWidgetId));
+        safeUpdate(manager, appWidgetId, build(context, manager, appWidgetId));
     }
 
     /** Redraws every placed widget from the current {@link RivuneWidgetState}. */
@@ -42,7 +51,7 @@ public final class RivuneWidgetProvider extends AppWidgetProvider {
         AppWidgetManager manager = AppWidgetManager.getInstance(app);
         int[] ids = manager.getAppWidgetIds(new ComponentName(app, RivuneWidgetProvider.class));
         for (int id : ids) {
-            manager.updateAppWidget(id, build(app, manager, id));
+            safeUpdate(manager, id, build(app, manager, id));
         }
     }
 
@@ -53,9 +62,13 @@ public final class RivuneWidgetProvider extends AppWidgetProvider {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             // Android 12+: the launcher picks the layout that fits the widget's current size.
             Map<SizeF, RemoteViews> sizes = new HashMap<>();
-            sizes.put(new SizeF(180f, 40f), compact);
+            sizes.put(new SizeF(100f, 40f), compact);
             sizes.put(new SizeF(180f, LARGE_MIN_HEIGHT_DP), large);
-            return new RemoteViews(sizes);
+            try {
+                return new RemoteViews(sizes);
+            } catch (RuntimeException e) {
+                return compact; // never let a launcher quirk leave the widget blank
+            }
         }
         Bundle options = manager.getAppWidgetOptions(appWidgetId);
         int minHeight = options == null ? 0
@@ -73,7 +86,7 @@ public final class RivuneWidgetProvider extends AppWidgetProvider {
         if (state.hasMedia && state.artwork != null) {
             views.setImageViewBitmap(R.id.widget_art, state.artwork);
         } else {
-            views.setImageViewResource(R.id.widget_art, R.mipmap.ic_launcher);
+            views.setImageViewResource(R.id.widget_art, R.drawable.widget_art_placeholder);
         }
 
         boolean playing = state.hasMedia && state.playing;
@@ -92,11 +105,11 @@ public final class RivuneWidgetProvider extends AppWidgetProvider {
             views.setViewVisibility(R.id.widget_prev, View.VISIBLE);
             views.setViewVisibility(R.id.widget_next, View.VISIBLE);
             views.setOnClickPendingIntent(R.id.widget_prev,
-                    transport(context, RivuneWidgetActionReceiver.ACTION_PREVIOUS, 11));
+                    mediaKey(context, KeyEvent.KEYCODE_MEDIA_PREVIOUS, 11));
             views.setOnClickPendingIntent(R.id.widget_play,
-                    transport(context, RivuneWidgetActionReceiver.ACTION_PLAY_PAUSE, 12));
+                    mediaKey(context, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, 12));
             views.setOnClickPendingIntent(R.id.widget_next,
-                    transport(context, RivuneWidgetActionReceiver.ACTION_NEXT, 13));
+                    mediaKey(context, KeyEvent.KEYCODE_MEDIA_NEXT, 13));
         } else {
             // Nothing is queued: previous/next have no meaning, and play opens the app in shuffle.
             views.setViewVisibility(R.id.widget_prev, View.INVISIBLE);
@@ -110,9 +123,20 @@ public final class RivuneWidgetProvider extends AppWidgetProvider {
         return views;
     }
 
-    private static PendingIntent transport(Context context, String action, int requestCode) {
-        Intent intent = new Intent(context, RivuneWidgetActionReceiver.class).setAction(action);
-        return PendingIntent.getBroadcast(context, requestCode, intent,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    /**
+     * Sends a media-button key straight to the playback service. This is the path Media3 itself
+     * uses for notification buttons: a foreground-service PendingIntent started from a widget tap
+     * is allowed on Android 12+ even when the app is in the background, which a receiver that
+     * binds to the service is not (Motorola's Android 15 enforces this strictly).
+     */
+    private static PendingIntent mediaKey(Context context, int keyCode, int requestCode) {
+        Intent intent = new Intent(Intent.ACTION_MEDIA_BUTTON)
+                .setComponent(new ComponentName(context, PlaybackService.class))
+                .putExtra(Intent.EXTRA_KEY_EVENT, new KeyEvent(KeyEvent.ACTION_DOWN, keyCode));
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            return PendingIntent.getForegroundService(context, requestCode, intent, flags);
+        }
+        return PendingIntent.getService(context, requestCode, intent, flags);
     }
 }

@@ -87,11 +87,6 @@
                 android:resource="@xml/rivune_widget_info" />
         </receiver>
 
-        <!-- Not exported: only the widget's own PendingIntents can control playback. -->
-        <receiver
-            android:name="com.logicrealm.rivune.RivuneWidgetActionReceiver"
-            android:exported="false" />
-
         <service
             android:name="com.logicrealm.rivune.RivuneMessagingService"
             android:exported="false">

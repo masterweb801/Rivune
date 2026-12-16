@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_background"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:padding="14dp">
+
+    <ImageView
+        android:id="@+id/p_widget_art"
+        android:layout_width="92dp"
+        android:layout_height="92dp"
+        android:contentDescription="@string/widget_cd_artwork"
+        android:scaleType="centerCrop"
+        android:src="@drawable/widget_art_placeholder" />
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="14dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:singleLine="true"
+            android:text="@string/widget_label_playing"
+            android:textColor="#B7A4FF"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:text="Neon Skyline"
+            android:id="@+id/p_widget_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:ellipsize="end"
+            android:maxLines="2"
+            android:textColor="@color/rivune_text"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:text="Rivune Mix"
+            android:id="@+id/p_widget_artist"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="1dp"
+            android:ellipsize="end"
+            android:singleLine="true"
+            android:textColor="@color/rivune_muted"
+            android:textSize="13sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:id="@+id/p_widget_prev"
+                android:layout_width="42dp"
+                android:layout_height="42dp"
+                android:background="@drawable/widget_btn_ripple"
+                android:clickable="true"
+                android:contentDescription="@string/widget_cd_previous"
+                android:padding="10dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_widget_previous" />
+            <ImageView
+                android:id="@+id/p_widget_play"
+                android:layout_width="50dp"
+                android:layout_height="50dp"
+                android:layout_marginStart="8dp"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/widget_play_bg"
+                android:clickable="true"
+                android:contentDescription="@string/widget_cd_play"
+                android:padding="13dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_widget_play" />
+            <ImageView
+                android:id="@+id/p_widget_next"
+                android:layout_width="42dp"
+                android:layout_height="42dp"
+                android:background="@drawable/widget_btn_ripple"
+                android:clickable="true"
+                android:contentDescription="@string/widget_cd_next"
+                android:padding="10dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_widget_next" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>
