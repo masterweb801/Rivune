@@ -78,12 +78,14 @@ public final class PlaybackService extends MediaSessionService {
             notificationManager.createNotificationChannel(channel);
         }
 
-        setMediaNotificationProvider(
+        DefaultMediaNotificationProvider notificationProvider =
                 new DefaultMediaNotificationProvider.Builder(this)
                         .setChannelId(PLAYBACK_CHANNEL_ID)
                         .setChannelName(R.string.rivune_playback_channel)
-                        .build()
-        );
+                        .build();
+        // Without this Android shows Media3's generic play-circle in the status bar.
+        notificationProvider.setSmallIcon(R.drawable.ic_stat_rivune);
+        setMediaNotificationProvider(notificationProvider);
 
         Map<String, String> requestHeaders = new HashMap<>();
         requestHeaders.put("Referer", TrackMedia.BASE_URL);
