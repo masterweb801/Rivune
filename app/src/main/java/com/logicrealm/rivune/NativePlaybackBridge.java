@@ -61,6 +61,8 @@ final class NativePlaybackBridge {
     private static final int TRACK_WINDOW_AFTER = 120;
     private static final long PROGRESS_INTERVAL_MS = 750L;
     private static final long PUBLISH_DEBOUNCE_MS = 60L;
+    /** Progress ticks save the resume point at most this often; pause/change/destroy save at once. */
+    private static final long CHECKPOINT_INTERVAL_MS = 5_000L;
     private static final int MAX_AUTO_SKIPS = 3;
     private static final long BUFFERING_WATCHDOG_MS = 25_000L;
 
@@ -202,13 +204,20 @@ final class NativePlaybackBridge {
         }
     };
 
+    private long lastCheckpointAt;
+    private Boolean lowEndDevice;
+
     private final Runnable progressRunnable = new Runnable() {
         @Override
         public void run() {
             if (released || controller == null || !nativeModeEnabled) return;
             publishState(false);
             if (controller.isPlaying()) {
-                persistPlaybackCheckpoint();
+                long now = android.os.SystemClock.elapsedRealtime();
+                if (now - lastCheckpointAt >= CHECKPOINT_INTERVAL_MS) {
+                    lastCheckpointAt = now;
+                    persistPlaybackCheckpoint();
+                }
                 mainHandler.postDelayed(this, PROGRESS_INTERVAL_MS);
             }
         }
@@ -250,6 +259,32 @@ final class NativePlaybackBridge {
     }
 
     // ---- Entry point from JavaScript -----------------------------------------
+
+    /**
+     * True on weak phones (little RAM, flagged low-RAM, or few cores). The page uses it to switch
+     * off GPU-heavy effects (backdrop blur, shadows, endless animations) before it first paints.
+     */
+    @JavascriptInterface
+    public boolean isLowEndDevice() {
+        if (lowEndDevice == null) {
+            boolean low = false;
+            try {
+                android.app.ActivityManager am = (android.app.ActivityManager)
+                        activity.getSystemService(Activity.ACTIVITY_SERVICE);
+                if (am != null) {
+                    android.app.ActivityManager.MemoryInfo info = new android.app.ActivityManager.MemoryInfo();
+                    am.getMemoryInfo(info);
+                    low = am.isLowRamDevice() || info.totalMem <= 3_600_000_000L;
+                }
+                if (Runtime.getRuntime().availableProcessors() <= 4) low = true;
+                if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) low = true;
+            } catch (RuntimeException ignored) {
+                // Unknown: keep the full look.
+            }
+            lowEndDevice = low;
+        }
+        return lowEndDevice;
+    }
 
     @JavascriptInterface
     public void postMessage(String message) {
