@@ -14,6 +14,14 @@
       },
       "oauth_client": [
         {
+          "client_id": "159631856317-odtcqibd8k1clkr0fiv7bsqlaip71cth.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.logicrealm.rivune",
+            "certificate_hash": "a0df54f3c352448c94cf9219edefad947b52ace6"
+          }
+        },
+        {
           "client_id": "159631856317-2v0a20nq72ueo8fvsh087t25k5hvk177.apps.googleusercontent.com",
           "client_type": 3
         }
