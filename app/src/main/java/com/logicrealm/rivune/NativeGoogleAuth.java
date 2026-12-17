@@ -23,7 +23,6 @@ import com.google.android.gms.common.ConnectionResult;
 import com.google.android.gms.common.GoogleApiAvailability;
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption;
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
-import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException;
 import com.google.firebase.auth.AuthCredential;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseUser;
@@ -121,7 +120,7 @@ final class NativeGoogleAuth {
         final String googleToken;
         try {
             googleToken = GoogleIdTokenCredential.createFrom(credential.getData()).getIdToken();
-        } catch (GoogleIdTokenParsingException error) {
+        } catch (RuntimeException error) {
             done.onResult(error("unsupported"));
             return;
         }
