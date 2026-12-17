@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item>
-        <shape android:shape="rectangle">
-            <gradient android:angle="315" android:startColor="#9B82F5" android:endColor="#4A2FA0" />
-            <corners android:radius="14dp" />
-        </shape>
-    </item>
-    <item android:gravity="center" android:width="26dp" android:height="26dp" android:drawable="@drawable/ic_widget_note" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="96dp" android:height="96dp" android:viewportWidth="96" android:viewportHeight="96">
+    <path android:pathData="M20,0h56a20,20 0 0 1 20,20v56a20,20 0 0 1 -20,20h-56a20,20 0 0 1 -20,-20v-56a20,20 0 0 1 20,-20z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="0" android:startY="0" android:endX="96" android:endY="96"
+                android:startColor="#9B82F5" android:endColor="#4A2FA0" />
+        </aapt:attr>
+    </path>
+    <path android:fillColor="#FFFFFF" android:pathData="M54,24v28.2A11,11 0 1,0 60,62V36h12V24z" />
+</vector>
