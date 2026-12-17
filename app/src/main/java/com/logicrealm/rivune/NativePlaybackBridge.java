@@ -251,6 +251,9 @@ final class NativePlaybackBridge {
 
         /** The page signed out; forget the native Google account too. */
         void onNativeGoogleSignOutRequested();
+
+        /** The search bar opened or closed: keep the WebView at full height under the keyboard. */
+        void onSearchKeyboardPinned(boolean pinned);
     }
 
     private Host host;
@@ -434,6 +437,7 @@ final class NativePlaybackBridge {
             capabilities.put("sleepTimer");
             capabilities.put("nativeShare");
             if (NativeGoogleAuth.isAvailable(activity)) capabilities.put("googleSignIn");
+            capabilities.put("searchKeyboard");
             info.put("capabilities", capabilities);
         } catch (JSONException ignored) {
             // Constant keys; cannot fail.
@@ -532,6 +536,9 @@ final class NativePlaybackBridge {
                 }
                 case "googleSignIn":
                     if (host != null) host.onNativeGoogleSignInRequested();
+                    break;
+                case "searchKeyboard":
+                    if (host != null) host.onSearchKeyboardPinned(payload.optBoolean("active", false));
                     break;
                 case "googleSignOut":
                     if (host != null) host.onNativeGoogleSignOutRequested();
@@ -1077,6 +1084,12 @@ final class NativePlaybackBridge {
      * Hands the result of the native Google sign-in to the page. The token is only ever given to a
      * page on the RIVUNE host, never to whatever the WebView happens to be showing.
      */
+    /** Height of the keyboard over the bottom of the page, in CSS pixels. */
+    void deliverKeyboardHeight(int cssPx) {
+        evaluate("window.RivuneApp && window.RivuneApp.setNativeKeyboard && window.RivuneApp.setNativeKeyboard("
+                + Math.max(0, cssPx) + ")", null);
+    }
+
     void deliverGoogleSignIn(JSONObject result) {
         if (released || !TrackMedia.isTrustedPage(webView.getUrl())) return;
         evaluate("window.RivuneAuth && window.RivuneAuth.onNativeSignIn && window.RivuneAuth.onNativeSignIn("
