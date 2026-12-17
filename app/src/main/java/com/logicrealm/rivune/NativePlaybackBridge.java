@@ -61,6 +61,8 @@ final class NativePlaybackBridge {
     private static final int TRACK_WINDOW_AFTER = 120;
     private static final long PROGRESS_INTERVAL_MS = 750L;
     private static final long PUBLISH_DEBOUNCE_MS = 60L;
+    /** Progress ticks save the resume point at most this often; pause/change/destroy save at once. */
+    private static final long CHECKPOINT_INTERVAL_MS = 5_000L;
     private static final int MAX_AUTO_SKIPS = 3;
     private static final long BUFFERING_WATCHDOG_MS = 25_000L;
 
@@ -202,13 +204,20 @@ final class NativePlaybackBridge {
         }
     };
 
+    private long lastCheckpointAt;
+    private Boolean lowEndDevice;
+
     private final Runnable progressRunnable = new Runnable() {
         @Override
         public void run() {
             if (released || controller == null || !nativeModeEnabled) return;
             publishState(false);
             if (controller.isPlaying()) {
-                persistPlaybackCheckpoint();
+                long now = android.os.SystemClock.elapsedRealtime();
+                if (now - lastCheckpointAt >= CHECKPOINT_INTERVAL_MS) {
+                    lastCheckpointAt = now;
+                    persistPlaybackCheckpoint();
+                }
                 mainHandler.postDelayed(this, PROGRESS_INTERVAL_MS);
             }
         }
@@ -236,6 +245,15 @@ final class NativePlaybackBridge {
 
         /** The page asked to share a link through Android's own share sheet. */
         void onShareRequested(String title, String text, String url);
+
+        /** The page asked for the native Google account sheet. */
+        void onNativeGoogleSignInRequested();
+
+        /** The page signed out; forget the native Google account too. */
+        void onNativeGoogleSignOutRequested();
+
+        /** The search bar opened or closed: keep the WebView at full height under the keyboard. */
+        void onSearchKeyboardPinned(boolean pinned);
     }
 
     private Host host;
@@ -250,6 +268,32 @@ final class NativePlaybackBridge {
     }
 
     // ---- Entry point from JavaScript -----------------------------------------
+
+    /**
+     * True on weak phones (about 3 GB RAM or less, or flagged low-RAM by Android). The page uses it to switch
+     * off GPU-heavy effects (backdrop blur, shadows, endless animations) before it first paints.
+     */
+    @JavascriptInterface
+    public boolean isLowEndDevice() {
+        if (lowEndDevice == null) {
+            boolean low = false;
+            try {
+                android.app.ActivityManager am = (android.app.ActivityManager)
+                        activity.getSystemService(Activity.ACTIVITY_SERVICE);
+                if (am != null) {
+                    android.app.ActivityManager.MemoryInfo info = new android.app.ActivityManager.MemoryInfo();
+                    am.getMemoryInfo(info);
+                    // totalMem reads about 10% under the box size: a 3 GB phone shows ~2.7 GB,
+                    // a 4 GB phone ~3.6 GB. So 3.0 GB flags 2-3 GB phones and leaves 4 GB+ on full effects.
+                    low = am.isLowRamDevice() || info.totalMem <= 3_000_000_000L;
+                }
+            } catch (RuntimeException ignored) {
+                // Unknown: keep the full look.
+            }
+            lowEndDevice = low;
+        }
+        return lowEndDevice;
+    }
 
     @JavascriptInterface
     public void postMessage(String message) {
@@ -392,6 +436,8 @@ final class NativePlaybackBridge {
             capabilities.put("externalAuth");
             capabilities.put("sleepTimer");
             capabilities.put("nativeShare");
+            if (NativeGoogleAuth.isAvailable(activity)) capabilities.put("googleSignIn");
+            capabilities.put("searchKeyboard");
             info.put("capabilities", capabilities);
         } catch (JSONException ignored) {
             // Constant keys; cannot fail.
@@ -488,6 +534,15 @@ final class NativePlaybackBridge {
                     }
                     break;
                 }
+                case "googleSignIn":
+                    if (host != null) host.onNativeGoogleSignInRequested();
+                    break;
+                case "searchKeyboard":
+                    if (host != null) host.onSearchKeyboardPinned(payload.optBoolean("active", false));
+                    break;
+                case "googleSignOut":
+                    if (host != null) host.onNativeGoogleSignOutRequested();
+                    break;
                 case "share": {
                     String url = payload.optString("url", "");
                     if (host != null && TrackMedia.isTrustedPage(url)) {
@@ -1023,6 +1078,22 @@ final class NativePlaybackBridge {
         } catch (JSONException ignored) {
             // Nothing sensible to do if the error object cannot be serialized.
         }
+    }
+
+    /**
+     * Hands the result of the native Google sign-in to the page. The token is only ever given to a
+     * page on the RIVUNE host, never to whatever the WebView happens to be showing.
+     */
+    /** Height of the keyboard over the bottom of the page, in CSS pixels. */
+    void deliverKeyboardHeight(int cssPx) {
+        evaluate("window.RivuneApp && window.RivuneApp.setNativeKeyboard && window.RivuneApp.setNativeKeyboard("
+                + Math.max(0, cssPx) + ")", null);
+    }
+
+    void deliverGoogleSignIn(JSONObject result) {
+        if (released || !TrackMedia.isTrustedPage(webView.getUrl())) return;
+        evaluate("window.RivuneAuth && window.RivuneAuth.onNativeSignIn && window.RivuneAuth.onNativeSignIn("
+                + safeJson(result) + ")", null);
     }
 
     private void evaluate(String script, android.webkit.ValueCallback<String> callback) {

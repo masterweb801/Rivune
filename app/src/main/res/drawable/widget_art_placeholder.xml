@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <gradient android:angle="315" android:startColor="#9B82F5" android:endColor="#4A2FA0" />
+            <corners android:radius="14dp" />
+        </shape>
+    </item>
+    <item android:gravity="center" android:width="26dp" android:height="26dp" android:drawable="@drawable/ic_widget_note" />
+</layer-list>

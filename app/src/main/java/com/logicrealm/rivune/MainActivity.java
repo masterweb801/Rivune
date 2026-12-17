@@ -557,6 +557,59 @@ public class MainActivity extends ComponentActivity {
         );
     }
 
+    private boolean keyboardPinned;
+    private int pinnedRootHeight;
+    private int pinnedRootWidth;
+    private int lastKeyboardCssPx = -1;
+    private int lastImeBottom;
+    private final android.view.ViewTreeObserver.OnGlobalLayoutListener keyboardListener = this::reportKeyboard;
+
+    /**
+     * How far the keyboard covers the (pinned) WebView, in CSS pixels. Two ways the system can
+     * report it, depending on the Android version: the window shrinks (older versions, adjustResize)
+     * or an IME inset is delivered without resizing (Android 15 edge-to-edge). Take whichever is larger.
+     */
+    private void reportKeyboard() {
+        if (!keyboardPinned || root == null) return;
+        if (root.getWidth() != pinnedRootWidth) { // rotated or resized: stop pinning, the page re-pins next time
+            setKeyboardPinned(false);
+            return;
+        }
+        int shrink = Math.max(0, pinnedRootHeight - root.getPaddingBottom() - root.getHeight());
+        int inset = Math.max(0, lastImeBottom - root.getPaddingBottom());
+        float density = getResources().getDisplayMetrics().density;
+        int css = Math.round(Math.max(shrink, inset) / density);
+        if (css != lastKeyboardCssPx) {
+            lastKeyboardCssPx = css;
+            if (playbackBridge != null) playbackBridge.deliverKeyboardHeight(css);
+        }
+    }
+
+    /**
+     * While the search bar is open the keyboard must not resize the WebView, or the whole page
+     * (mini player and navigation included) rides up. Pin the WebView at its current height; the
+     * window still resizes, which is how the keyboard height is measured.
+     */
+    private void setKeyboardPinned(boolean pinned) {
+        if (root == null || webView == null || pinned == keyboardPinned) return;
+        android.view.ViewGroup.LayoutParams params = webView.getLayoutParams();
+        if (pinned) {
+            if (root.getHeight() <= 0) return;
+            pinnedRootHeight = root.getHeight();
+            pinnedRootWidth = root.getWidth();
+            params.height = pinnedRootHeight - root.getPaddingTop() - root.getPaddingBottom();
+            keyboardPinned = true;
+            lastKeyboardCssPx = -1;
+            root.getViewTreeObserver().addOnGlobalLayoutListener(keyboardListener);
+        } else {
+            keyboardPinned = false;
+            root.getViewTreeObserver().removeOnGlobalLayoutListener(keyboardListener);
+            params.height = android.view.ViewGroup.LayoutParams.MATCH_PARENT;
+            if (playbackBridge != null) playbackBridge.deliverKeyboardHeight(0);
+        }
+        webView.setLayoutParams(params);
+    }
+
     /** Keep all WebView content inside the status-bar, cutout and navigation safe areas. */
     private void applySafeAreaInsets() {
         root.setOnApplyWindowInsetsListener((view, windowInsets) -> {
@@ -587,6 +640,10 @@ public class MainActivity extends ComponentActivity {
                 }
             }
             view.setPadding(left, top, right, bottom);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                lastImeBottom = windowInsets.getInsets(WindowInsets.Type.ime()).bottom;
+                if (keyboardPinned) reportKeyboard();
+            }
             return windowInsets;
         });
         root.requestApplyInsets();
@@ -804,6 +861,23 @@ public class MainActivity extends ComponentActivity {
                 @Override
                 public void onShareRequested(String title, String text, String url) {
                     shareLink(title, text, url);
+                }
+
+                @Override
+                public void onNativeGoogleSignInRequested() {
+                    NativeGoogleAuth.signIn(MainActivity.this, result -> {
+                        if (playbackBridge != null) playbackBridge.deliverGoogleSignIn(result);
+                    });
+                }
+
+                @Override
+                public void onNativeGoogleSignOutRequested() {
+                    NativeGoogleAuth.signOut(MainActivity.this);
+                }
+
+                @Override
+                public void onSearchKeyboardPinned(boolean pinned) {
+                    runOnUiThread(() -> setKeyboardPinned(pinned));
                 }
             });
             webView.addJavascriptInterface(playbackBridge, "RivuneNative");
