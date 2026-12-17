@@ -245,6 +245,12 @@ final class NativePlaybackBridge {
 
         /** The page asked to share a link through Android's own share sheet. */
         void onShareRequested(String title, String text, String url);
+
+        /** The page asked for the native Google account sheet. */
+        void onNativeGoogleSignInRequested();
+
+        /** The page signed out; forget the native Google account too. */
+        void onNativeGoogleSignOutRequested();
     }
 
     private Host host;
@@ -427,6 +433,7 @@ final class NativePlaybackBridge {
             capabilities.put("externalAuth");
             capabilities.put("sleepTimer");
             capabilities.put("nativeShare");
+            if (NativeGoogleAuth.isAvailable(activity)) capabilities.put("googleSignIn");
             info.put("capabilities", capabilities);
         } catch (JSONException ignored) {
             // Constant keys; cannot fail.
@@ -523,6 +530,12 @@ final class NativePlaybackBridge {
                     }
                     break;
                 }
+                case "googleSignIn":
+                    if (host != null) host.onNativeGoogleSignInRequested();
+                    break;
+                case "googleSignOut":
+                    if (host != null) host.onNativeGoogleSignOutRequested();
+                    break;
                 case "share": {
                     String url = payload.optString("url", "");
                     if (host != null && TrackMedia.isTrustedPage(url)) {
@@ -1058,6 +1071,16 @@ final class NativePlaybackBridge {
         } catch (JSONException ignored) {
             // Nothing sensible to do if the error object cannot be serialized.
         }
+    }
+
+    /**
+     * Hands the result of the native Google sign-in to the page. The token is only ever given to a
+     * page on the RIVUNE host, never to whatever the WebView happens to be showing.
+     */
+    void deliverGoogleSignIn(JSONObject result) {
+        if (released || !TrackMedia.isTrustedPage(webView.getUrl())) return;
+        evaluate("window.RivuneAuth && window.RivuneAuth.onNativeSignIn && window.RivuneAuth.onNativeSignIn("
+                + safeJson(result) + ")", null);
     }
 
     private void evaluate(String script, android.webkit.ValueCallback<String> callback) {

@@ -805,6 +805,18 @@ public class MainActivity extends ComponentActivity {
                 public void onShareRequested(String title, String text, String url) {
                     shareLink(title, text, url);
                 }
+
+                @Override
+                public void onNativeGoogleSignInRequested() {
+                    NativeGoogleAuth.signIn(MainActivity.this, result -> {
+                        if (playbackBridge != null) playbackBridge.deliverGoogleSignIn(result);
+                    });
+                }
+
+                @Override
+                public void onNativeGoogleSignOutRequested() {
+                    NativeGoogleAuth.signOut(MainActivity.this);
+                }
             });
             webView.addJavascriptInterface(playbackBridge, "RivuneNative");
 
