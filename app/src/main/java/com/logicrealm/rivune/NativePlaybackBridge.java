@@ -261,7 +261,7 @@ final class NativePlaybackBridge {
     // ---- Entry point from JavaScript -----------------------------------------
 
     /**
-     * True on weak phones (little RAM, flagged low-RAM, or few cores). The page uses it to switch
+     * True on weak phones (about 3 GB RAM or less, or flagged low-RAM by Android). The page uses it to switch
      * off GPU-heavy effects (backdrop blur, shadows, endless animations) before it first paints.
      */
     @JavascriptInterface
@@ -274,10 +274,10 @@ final class NativePlaybackBridge {
                 if (am != null) {
                     android.app.ActivityManager.MemoryInfo info = new android.app.ActivityManager.MemoryInfo();
                     am.getMemoryInfo(info);
-                    low = am.isLowRamDevice() || info.totalMem <= 3_600_000_000L;
+                    // totalMem reads about 10% under the box size: a 3 GB phone shows ~2.7 GB,
+                    // a 4 GB phone ~3.6 GB. So 3.0 GB flags 2-3 GB phones and leaves 4 GB+ on full effects.
+                    low = am.isLowRamDevice() || info.totalMem <= 3_000_000_000L;
                 }
-                if (Runtime.getRuntime().availableProcessors() <= 4) low = true;
-                if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) low = true;
             } catch (RuntimeException ignored) {
                 // Unknown: keep the full look.
             }
