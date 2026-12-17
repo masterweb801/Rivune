@@ -22,7 +22,8 @@ import java.util.Map;
  */
 public final class RivuneWidgetProvider extends AppWidgetProvider {
     /** Below this height (dp) the compact layout is used. */
-    private static final int LARGE_MIN_HEIGHT_DP = 110;
+    private static final int MEDIUM_MIN_HEIGHT_DP = 110;
+    private static final int LARGE_MIN_HEIGHT_DP = 170;
 
     @Override
     public void onUpdate(Context context, AppWidgetManager manager, int[] appWidgetIds) {
@@ -58,11 +59,13 @@ public final class RivuneWidgetProvider extends AppWidgetProvider {
     private static RemoteViews build(Context context, AppWidgetManager manager, int appWidgetId) {
         RivuneWidgetState.Snapshot state = RivuneWidgetState.snapshot();
         RemoteViews compact = bind(context, R.layout.widget_rivune_compact, state);
+        RemoteViews medium = bind(context, R.layout.widget_rivune_medium, state);
         RemoteViews large = bind(context, R.layout.widget_rivune_large, state);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             // Android 12+: the launcher picks the layout that fits the widget's current size.
             Map<SizeF, RemoteViews> sizes = new HashMap<>();
             sizes.put(new SizeF(100f, 40f), compact);
+            sizes.put(new SizeF(180f, MEDIUM_MIN_HEIGHT_DP), medium);
             sizes.put(new SizeF(180f, LARGE_MIN_HEIGHT_DP), large);
             try {
                 return new RemoteViews(sizes);
@@ -73,7 +76,7 @@ public final class RivuneWidgetProvider extends AppWidgetProvider {
         Bundle options = manager.getAppWidgetOptions(appWidgetId);
         int minHeight = options == null ? 0
                 : options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0);
-        return minHeight >= LARGE_MIN_HEIGHT_DP ? large : compact;
+        return minHeight >= LARGE_MIN_HEIGHT_DP ? large : minHeight >= MEDIUM_MIN_HEIGHT_DP ? medium : compact;
     }
 
     private static RemoteViews bind(Context context, int layout, RivuneWidgetState.Snapshot state) {
@@ -112,8 +115,8 @@ public final class RivuneWidgetProvider extends AppWidgetProvider {
                     mediaKey(context, KeyEvent.KEYCODE_MEDIA_NEXT, 13));
         } else {
             // Nothing is queued: previous/next have no meaning, and play opens the app in shuffle.
-            views.setViewVisibility(R.id.widget_prev, View.INVISIBLE);
-            views.setViewVisibility(R.id.widget_next, View.INVISIBLE);
+            views.setViewVisibility(R.id.widget_prev, View.GONE);
+            views.setViewVisibility(R.id.widget_next, View.GONE);
             views.setOnClickPendingIntent(R.id.widget_play, PendingIntent.getActivity(
                     context, 14, new Intent(context, MainActivity.class)
                             .setAction(MainActivity.ACTION_WIDGET_SHUFFLE)
