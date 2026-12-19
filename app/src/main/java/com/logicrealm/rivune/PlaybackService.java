@@ -11,7 +11,8 @@ import android.content.Intent;
 import androidx.media3.datasource.DataSourceBitmapLoader;
 import androidx.media3.datasource.DataSpec;
 import androidx.media3.datasource.DataSource;
-import androidx.media3.datasource.ForwardingDataSource;
+import androidx.media3.datasource.TransferListener;
+import android.net.Uri;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.ResolvingDataSource;
@@ -57,19 +58,25 @@ public final class PlaybackService extends MediaSessionService {
     }
 
     /** Rejects stream.php answers that are not audio, with the status and content type in the message. */
-    private static final class AudioResponseCheck extends ForwardingDataSource {
+    private static final class AudioResponseCheck implements DataSource {
         private final DefaultHttpDataSource http;
+        private boolean streamTarget;
 
         AudioResponseCheck(DefaultHttpDataSource http) {
-            super(http);
             this.http = http;
         }
 
         @Override
+        public void addTransferListener(TransferListener transferListener) {
+            http.addTransferListener(transferListener);
+        }
+
+        @Override
         public long open(DataSpec dataSpec) throws IOException {
-            long length = super.open(dataSpec);
             String path = dataSpec.uri.getPath();
-            if (path == null || !path.endsWith("stream.php")) return length;
+            streamTarget = path != null && path.endsWith("stream.php");
+            long length = http.open(dataSpec);
+            if (!streamTarget) return length;
             int status = http.getResponseCode();
             String type = null;
             Map<String, List<String>> headers = http.getResponseHeaders();
@@ -81,12 +88,33 @@ public final class PlaybackService extends MediaSessionService {
             }
             String lower = type == null ? "" : type.toLowerCase(java.util.Locale.ROOT);
             if (lower.startsWith("audio/") || lower.startsWith("application/octet-stream")) return length;
-            close();
+            http.close();
             String message = "Stream answered HTTP " + status + " with " + (type == null ? "no content type" : type)
-                    + " instead of audio (track URL " + dataSpec.uri.getPath() + ")";
+                    + " instead of audio (" + dataSpec.uri.getPath() + ")";
             Log.e("RivuneStream", message);
             throw new IOException(message);
         }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) throws IOException {
+            return http.read(buffer, offset, length);
+        }
+
+        @Override
+        public Uri getUri() {
+            return http.getUri();
+        }
+
+        @Override
+        public Map<String, List<String>> getResponseHeaders() {
+            return http.getResponseHeaders();
+        }
+
+        @Override
+        public void close() throws IOException {
+            http.close();
+        }
+    }
     }
 
     private ExoPlayer player;
