@@ -115,7 +115,6 @@ public final class PlaybackService extends MediaSessionService {
             http.close();
         }
     }
-    }
 
     private ExoPlayer player;
     private MediaSession mediaSession;
