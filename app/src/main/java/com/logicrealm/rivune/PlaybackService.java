@@ -271,7 +271,8 @@ public final class PlaybackService extends MediaSessionService {
                     shuffle.start(
                             args.getLong(ShuffleCoordinator.ARG_START_ID, 0L),
                             args.getLong(ShuffleCoordinator.ARG_CURSOR, 0L),
-                            args.getBoolean(ShuffleCoordinator.ARG_WRAPPED, false));
+                            args.getBoolean(ShuffleCoordinator.ARG_WRAPPED, false),
+                            args.getBoolean(ShuffleCoordinator.ARG_SEQUENTIAL, false));
                     return Futures.immediateFuture(new SessionResult(SessionResult.RESULT_SUCCESS));
                 }
                 if (ShuffleCoordinator.CMD_STOP.equals(customCommand.customAction)) {

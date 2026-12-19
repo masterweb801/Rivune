@@ -89,6 +89,8 @@ final class NativePlaybackBridge {
     private int nativeRepeatMode = Player.REPEAT_MODE_ALL;
     /** Null until this bridge has asked for a change; then the service status decides. */
     private Boolean shuffleIntent;
+    /** Leaving Shuffle: the service keeps walking the library in order. Not reported as shuffle. */
+    private boolean sequentialSession;
     private int consecutiveErrors;
     /** Track that already got one same-track retry after a load error. */
     private String retriedTrackId;
@@ -439,6 +441,7 @@ final class NativePlaybackBridge {
             if (NativeGoogleAuth.isAvailable(activity)) capabilities.put("googleSignIn");
             capabilities.put("searchKeyboard");
             capabilities.put("jumpTo");
+            capabilities.put("sequentialShuffle");
             info.put("capabilities", capabilities);
         } catch (JSONException ignored) {
             // Constant keys; cannot fail.
@@ -626,7 +629,13 @@ final class NativePlaybackBridge {
                     // Never use Media3's built-in shuffle order: the website's
                     // cursor shuffle is the only shuffle. Leaving shuffle stops it.
                     controller.setShuffleModeEnabled(false);
-                    if (!payload.optBoolean("enabled", false)) stopShuffleSession();
+                    if (!payload.optBoolean("enabled", false)) {
+                        if (payload.has("continueFrom") && !payload.isNull("continueFrom")) {
+                            continueInOrder(payload.optString("continueFrom", ""));
+                        } else {
+                            stopShuffleSession();
+                        }
+                    }
                     publishState(true);
                     break;
                 default:
@@ -763,6 +772,12 @@ final class NativePlaybackBridge {
             controller.setRepeatMode(Player.REPEAT_MODE_OFF);
             return;
         }
+        if (sequentialSession) {
+            // The service keeps walking the library in order; only the single-song repeat changes.
+            nativeRepeatMode = "loop-one".equals(mode) ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF;
+            controller.setRepeatMode(nativeRepeatMode);
+            return;
+        }
         nativeRepeatMode = "loop-one".equals(mode)
                 ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_ALL;
         controller.setShuffleModeEnabled(false);
@@ -795,9 +810,34 @@ final class NativePlaybackBridge {
         args.putLong(ShuffleCoordinator.ARG_START_ID, startId);
         args.putLong(ShuffleCoordinator.ARG_CURSOR, cursor > 0L ? cursor : startId);
         args.putBoolean(ShuffleCoordinator.ARG_WRAPPED, wrapped);
+        args.putBoolean(ShuffleCoordinator.ARG_SEQUENTIAL, false);
         controller.sendCustomCommand(
                 new SessionCommand(ShuffleCoordinator.CMD_START, Bundle.EMPTY), args);
         shuffleIntent = Boolean.TRUE;
+        sequentialSession = false;
+    }
+
+    /** Shuffle switched off: keep playing from the current song in library order. */
+    private void continueInOrder(String fromId) {
+        long from = 0L;
+        try {
+            from = Long.parseLong(fromId);
+        } catch (NumberFormatException ignored) {
+            // Not a library id: nothing to continue from.
+        }
+        if (controller == null || from <= 0L) {
+            stopShuffleSession();
+            return;
+        }
+        Bundle args = new Bundle();
+        args.putLong(ShuffleCoordinator.ARG_START_ID, from);
+        args.putLong(ShuffleCoordinator.ARG_CURSOR, from);
+        args.putBoolean(ShuffleCoordinator.ARG_WRAPPED, false);
+        args.putBoolean(ShuffleCoordinator.ARG_SEQUENTIAL, true);
+        controller.sendCustomCommand(
+                new SessionCommand(ShuffleCoordinator.CMD_START, Bundle.EMPTY), args);
+        shuffleIntent = Boolean.TRUE;
+        sequentialSession = true;
     }
 
     private void stopShuffleSession() {
@@ -805,6 +845,7 @@ final class NativePlaybackBridge {
         controller.sendCustomCommand(
                 new SessionCommand(ShuffleCoordinator.CMD_STOP, Bundle.EMPTY), Bundle.EMPTY);
         shuffleIntent = Boolean.FALSE;
+        sequentialSession = false;
     }
 
     // ---- Queue handling ---------------------------------------------------------------
@@ -1007,7 +1048,7 @@ final class NativePlaybackBridge {
             long buffered = controller.getBufferedPosition();
             if (buffered == C.TIME_UNSET || buffered < 0) buffered = 0;
 
-            boolean shuffle = isShuffleActive();
+            boolean shuffle = isShuffleActive() && !sequentialSession;
             JSONObject state = new JSONObject();
             String trackId = currentTrackId();
             state.put("trackId", trackId == null ? JSONObject.NULL : TrackMedia.jsonId(trackId));
