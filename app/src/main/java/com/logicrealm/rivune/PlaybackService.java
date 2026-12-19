@@ -10,12 +10,18 @@ import android.content.Intent;
 
 import androidx.media3.datasource.DataSourceBitmapLoader;
 import androidx.media3.datasource.DataSpec;
+import androidx.media3.datasource.DataSource;
+import androidx.media3.datasource.ForwardingDataSource;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.ResolvingDataSource;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 
+import android.util.Log;
+
+import java.io.IOException;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import androidx.media3.common.AudioAttributes;
@@ -48,6 +54,39 @@ public final class PlaybackService extends MediaSessionService {
 
     static String webCookie() {
         return webCookie;
+    }
+
+    /** Rejects stream.php answers that are not audio, with the status and content type in the message. */
+    private static final class AudioResponseCheck extends ForwardingDataSource {
+        private final DefaultHttpDataSource http;
+
+        AudioResponseCheck(DefaultHttpDataSource http) {
+            super(http);
+            this.http = http;
+        }
+
+        @Override
+        public long open(DataSpec dataSpec) throws IOException {
+            long length = super.open(dataSpec);
+            String path = dataSpec.uri.getPath();
+            if (path == null || !path.endsWith("stream.php")) return length;
+            int status = http.getResponseCode();
+            String type = null;
+            Map<String, List<String>> headers = http.getResponseHeaders();
+            for (Map.Entry<String, List<String>> header : headers.entrySet()) {
+                if (header.getKey() != null && "content-type".equalsIgnoreCase(header.getKey())
+                        && header.getValue() != null && !header.getValue().isEmpty()) {
+                    type = header.getValue().get(0);
+                }
+            }
+            String lower = type == null ? "" : type.toLowerCase(java.util.Locale.ROOT);
+            if (lower.startsWith("audio/") || lower.startsWith("application/octet-stream")) return length;
+            close();
+            String message = "Stream answered HTTP " + status + " with " + (type == null ? "no content type" : type)
+                    + " instead of audio (track URL " + dataSpec.uri.getPath() + ")";
+            Log.e("RivuneStream", message);
+            throw new IOException(message);
+        }
     }
 
     private ExoPlayer player;
@@ -104,8 +143,12 @@ public final class PlaybackService extends MediaSessionService {
                 .setDefaultRequestProperties(requestHeaders);
         // The cookie is attached per request (not once at service creation), so
         // a long-lived service keeps working after the WebView refreshes it.
+        // Audio streams must come back as audio. A text/HTML answer (error page, challenge page,
+        // maintenance page) is turned into a clear error that names the HTTP status and type,
+        // instead of an unreadable "container unsupported" message.
+        DataSource.Factory checkedFactory = () -> new AudioResponseCheck(httpFactory.createDataSource());
         ResolvingDataSource.Factory cookieFactory = new ResolvingDataSource.Factory(
-                httpFactory,
+                checkedFactory,
                 (DataSpec dataSpec) -> {
                     String cookie = webCookie;
                     String host = dataSpec.uri.getHost();
