@@ -438,6 +438,7 @@ final class NativePlaybackBridge {
             capabilities.put("nativeShare");
             if (NativeGoogleAuth.isAvailable(activity)) capabilities.put("googleSignIn");
             capabilities.put("searchKeyboard");
+            capabilities.put("jumpTo");
             info.put("capabilities", capabilities);
         } catch (JSONException ignored) {
             // Constant keys; cannot fail.
@@ -559,6 +560,24 @@ final class NativePlaybackBridge {
                 case "playTrack":
                     playTrack(payload);
                     break;
+                case "jumpTo": {
+                    // A song already in the native queue: move there instead of rebuilding the
+                    // queue (which would restart shuffle). Falls back to playTrack otherwise.
+                    String jumpId = payload.optString("trackId", "");
+                    int found = -1;
+                    for (int i = 0; i < controller.getMediaItemCount() && !jumpId.isEmpty(); i++) {
+                        if (jumpId.equals(controller.getMediaItemAt(i).mediaId)) { found = i; break; }
+                    }
+                    if (found >= 0) {
+                        if (controller.getPlaybackState() == Player.STATE_IDLE) controller.prepare();
+                        controller.seekTo(found, 0L);
+                        controller.play();
+                    } else {
+                        JSONObject fallback = payload.optJSONObject("fallback");
+                        if (fallback != null) playTrack(fallback);
+                    }
+                    break;
+                }
                 case "play":
                     if (controller.getPlaybackState() == Player.STATE_IDLE
                             && controller.getMediaItemCount() > 0) {
