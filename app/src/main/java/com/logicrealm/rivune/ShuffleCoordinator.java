@@ -46,6 +46,8 @@ final class ShuffleCoordinator implements Player.Listener {
     static final String ARG_WRAPPED = "wrapped";
     /** Library order (ascending id, wrapping) instead of a random batch order. */
     static final String ARG_SEQUENTIAL = "sequential";
+    /** Library order used when sequential: popular, alphabetical or newest (the website's sort). */
+    static final String ARG_SORT = "sort";
 
     /** Immutable snapshot readable from any thread. */
     static final class Status {
@@ -90,6 +92,7 @@ final class ShuffleCoordinator implements Player.Listener {
     private boolean cycleComplete;
     private boolean wrapped;
     private boolean sequential;
+    private String sortKey = "";
     private long startId;
     private long cursor;
     private long knownTotal = -1L;
@@ -103,7 +106,7 @@ final class ShuffleCoordinator implements Player.Listener {
 
     // ---- Commands -------------------------------------------------------
 
-    void start(long newStartId, long newCursor, boolean newWrapped, boolean newSequential) {
+    void start(long newStartId, long newCursor, boolean newWrapped, boolean newSequential, String newSort) {
         if (released || newStartId <= 0L) return;
         generation++;
         main.removeCallbacks(prefetchRunnable);
@@ -113,9 +116,11 @@ final class ShuffleCoordinator implements Player.Listener {
         knownTotal = -1L;
         lastRequestAt = 0L;
         startId = newStartId;
-        cursor = newCursor > 0L ? newCursor : newStartId;
+        // 0 means "from the start song"; a negative cursor is a sorted-order position marker (-1 = start song).
+        cursor = newCursor != 0L ? newCursor : newStartId;
         wrapped = newWrapped;
         sequential = newSequential;
+        sortKey = newSort == null ? "" : newSort;
         enabled = true;
 
         if (sequential) {
@@ -209,6 +214,7 @@ final class ShuffleCoordinator implements Player.Listener {
         } else {
             url = TrackMedia.BASE_URL + "api-shuffle.php?mode=batch&limit=" + BATCH_SIZE
                     + "&start=" + startId + "&cursor=" + cursor
+                    + (sortKey.isEmpty() ? "" : "&sort=" + sortKey)
                     + "&wrapped=" + (wrapped ? "1" : "0");
         }
 
@@ -261,7 +267,11 @@ final class ShuffleCoordinator implements Player.Listener {
         } else if (json.optBoolean("cycle_complete", false)) {
             if (sequential) {
                 // Library order: go round again, starting just before the song the session began on.
-                cursor = startId > 1L ? startId - 1L : startId;
+                if (sortKey.isEmpty()) {
+                    cursor = startId > 1L ? startId - 1L : startId;
+                } else {
+                    cursor = json.optLong("start_cursor", 0L);
+                }
                 wrapped = false;
             } else {
                 cycleComplete = true;

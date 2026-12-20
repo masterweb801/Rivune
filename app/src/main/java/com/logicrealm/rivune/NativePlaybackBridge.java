@@ -631,7 +631,7 @@ final class NativePlaybackBridge {
                     controller.setShuffleModeEnabled(false);
                     if (!payload.optBoolean("enabled", false)) {
                         if (payload.has("continueFrom") && !payload.isNull("continueFrom")) {
-                            continueInOrder(payload.optString("continueFrom", ""));
+                            continueInOrder(payload.optString("continueFrom", ""), payload.optString("sort", ""));
                         } else {
                             stopShuffleSession();
                         }
@@ -811,6 +811,7 @@ final class NativePlaybackBridge {
         args.putLong(ShuffleCoordinator.ARG_CURSOR, cursor > 0L ? cursor : startId);
         args.putBoolean(ShuffleCoordinator.ARG_WRAPPED, wrapped);
         args.putBoolean(ShuffleCoordinator.ARG_SEQUENTIAL, false);
+        args.putString(ShuffleCoordinator.ARG_SORT, "");
         controller.sendCustomCommand(
                 new SessionCommand(ShuffleCoordinator.CMD_START, Bundle.EMPTY), args);
         shuffleIntent = Boolean.TRUE;
@@ -818,7 +819,7 @@ final class NativePlaybackBridge {
     }
 
     /** Shuffle switched off: keep playing from the current song in library order. */
-    private void continueInOrder(String fromId) {
+    private void continueInOrder(String fromId, String sort) {
         long from = 0L;
         try {
             from = Long.parseLong(fromId);
@@ -830,10 +831,13 @@ final class NativePlaybackBridge {
             return;
         }
         Bundle args = new Bundle();
+        boolean sorted = "popular".equals(sort) || "alphabetical".equals(sort) || "newest".equals(sort);
         args.putLong(ShuffleCoordinator.ARG_START_ID, from);
-        args.putLong(ShuffleCoordinator.ARG_CURSOR, from);
+        // Sorted order: -1 asks the server to find the song's place in that order.
+        args.putLong(ShuffleCoordinator.ARG_CURSOR, sorted ? -1L : from);
         args.putBoolean(ShuffleCoordinator.ARG_WRAPPED, false);
         args.putBoolean(ShuffleCoordinator.ARG_SEQUENTIAL, true);
+        args.putString(ShuffleCoordinator.ARG_SORT, sorted ? sort : "");
         controller.sendCustomCommand(
                 new SessionCommand(ShuffleCoordinator.CMD_START, Bundle.EMPTY), args);
         shuffleIntent = Boolean.TRUE;
