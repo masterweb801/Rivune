@@ -94,6 +94,11 @@ final class NativePlaybackBridge {
     private int consecutiveErrors;
     /** Track that already got one same-track retry after a load error. */
     private String retriedTrackId;
+    /**
+     * True while a shared song is only preloaded and the listener has not pressed Play.
+     * Load errors stay quiet and never start playback in this state.
+     */
+    private boolean cueOnly;
     private boolean publishScheduled;
     private boolean fullStatePending;
     private String lastSeekDiagnosticTrackId;
@@ -128,6 +133,12 @@ final class NativePlaybackBridge {
 
         @Override
         public void onPlayerError(PlaybackException error) {
+            if (cueOnly) {
+                // A shared song was only preloaded. Nothing has asked for playback, so do not
+                // retry, skip or show an error; Play will load it again when tapped.
+                Log.w(TAG, "Preload of a shared song failed: " + error.getErrorCodeName());
+                return;
+            }
             StringBuilder details = new StringBuilder()
                     .append(error.getErrorCodeName())
                     .append(" (")
@@ -145,9 +156,13 @@ final class NativePlaybackBridge {
             }
             String message = details.toString();
             Log.e(TAG, message, error);
+            // The site answers 503 while maintenance mode is on; say that plainly.
+            final String shownMessage = message.contains("Response code: 503")
+                    ? "RIVUNE is under maintenance. Please try again later."
+                    : message;
 
             activity.runOnUiThread(() -> Toast.makeText(
-                    activity, "RIVUNE playback error: " + message,
+                    activity, "RIVUNE playback error: " + shownMessage,
                     Toast.LENGTH_LONG
             ).show());
             handleLoadFailure(error.getErrorCodeName(), message, currentTrackId());
@@ -576,6 +591,7 @@ final class NativePlaybackBridge {
                         if (jumpId.equals(controller.getMediaItemAt(i).mediaId)) { found = i; break; }
                     }
                     if (found >= 0) {
+                        cueOnly = false;
                         if (controller.getPlaybackState() == Player.STATE_IDLE) controller.prepare();
                         controller.seekTo(found, 0L);
                         controller.play();
@@ -586,6 +602,7 @@ final class NativePlaybackBridge {
                     break;
                 }
                 case "play":
+                    cueOnly = false;
                     if (controller.getPlaybackState() == Player.STATE_IDLE
                             && controller.getMediaItemCount() > 0) {
                         controller.prepare(); // e.g. resuming after a playback error
@@ -727,6 +744,7 @@ final class NativePlaybackBridge {
         remember(trackId, track);
         stopShuffleSession();
         controller.setShuffleModeEnabled(false);
+        cueOnly = true;
         controller.setMediaItem(item, 0L);
         controller.prepare();
         controller.pause();
@@ -739,6 +757,7 @@ final class NativePlaybackBridge {
         String selectedId = TrackMedia.id(selectedTrack);
         if (selectedId == null) return;
         remember(selectedId, selectedTrack);
+        cueOnly = false;
         readTracks(payload);
 
         MediaItem selectedItem = toMediaItem(selectedTrack);
