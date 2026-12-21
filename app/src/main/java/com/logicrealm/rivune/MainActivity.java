@@ -1358,17 +1358,29 @@ public class MainActivity extends ComponentActivity {
 
     private static final java.util.regex.Pattern SHARE_TOKEN =
             java.util.regex.Pattern.compile("[0-9a-f]{32}");
+    private static final java.util.regex.Pattern SHARE_TRACK_ID =
+            java.util.regex.Pattern.compile("[1-9][0-9]{0,17}");
 
-    /** https://rivune.page.gd/?pl=<token>: open a shared playlist inside the app. */
+    /**
+     * https://rivune.page.gd/?pl=<token>: open a shared playlist inside the app.
+     * https://rivune.page.gd/?track=<id>: open a shared song in the expanded player, ready to play.
+     */
     private boolean handleShareIntent(Intent intent) {
         if (intent == null) return false;
         Uri data = intent.getData();
         if (data == null || !"https".equalsIgnoreCase(data.getScheme())
                 || !"rivune.page.gd".equalsIgnoreCase(data.getHost())) return false;
         String token = data.getQueryParameter("pl");
+        String track = data.getQueryParameter("track");
         intent.setData(null); // handle each link once
-        if (token == null || !SHARE_TOKEN.matcher(token).matches()) return false;
-        String url = START_URL + "?pl=" + token;
+        String url;
+        if (token != null && SHARE_TOKEN.matcher(token).matches()) {
+            url = START_URL + "?pl=" + token;
+        } else if (track != null && SHARE_TRACK_ID.matcher(track).matches()) {
+            url = START_URL + "?track=" + track;
+        } else {
+            return false;
+        }
         if (webView != null) {
             java.util.Map<String, String> headers = new java.util.HashMap<>();
             headers.put("X-Rivune-App", "1");
