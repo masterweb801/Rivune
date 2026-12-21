@@ -112,6 +112,7 @@ public class MainActivity extends ComponentActivity {
     private FrameLayout root;
     private WebView webView;
     private NativePlaybackBridge playbackBridge;
+    private SharedSongBridge sharedSongs;
     private View splashView;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private boolean updateCheckRunning;
@@ -153,6 +154,7 @@ public class MainActivity extends ComponentActivity {
 
         scheduleVersionChecks();
         refreshRemoteConfig();
+        sharedSongs = new SharedSongBridge(this);
         handleAuthIntent(getIntent());
         if (!showSavedMandatoryUpdate()) openRivune();
     }
@@ -881,6 +883,10 @@ public class MainActivity extends ComponentActivity {
                 }
             });
             webView.addJavascriptInterface(playbackBridge, "RivuneNative");
+            if (sharedSongs != null) {
+                sharedSongs.attach(webView);
+                webView.addJavascriptInterface(sharedSongs, "RivuneShare");
+            }
 
             webView.setWebChromeClient(new WebChromeClient() {
                 // Lets the page's file input (uploading MP3s) open Android's file picker.
@@ -1373,10 +1379,21 @@ public class MainActivity extends ComponentActivity {
         return true;
     }
 
+    /** A shared MP3 is cached. If the page is already open, tell it to pick the song up now. */
+    private void notifySharedSong() {
+        if (webView != null) {
+            webView.evaluateJavascript("window.dispatchEvent(new Event('rivune:shared-song'))", null);
+        }
+    }
+
     /** rivune://auth?code=...: trade the one-time code for a session inside this WebView. */
     private void handleAuthIntent(Intent intent) {
         if (intent == null) return;
         if (handleWidgetIntent(intent)) return;
+        if (sharedSongs != null && sharedSongs.accept(intent, this::notifySharedSong)) {
+            intent.setAction(null); // take each share once, even if the activity is recreated
+            return;
+        }
         if (handleShareIntent(intent)) return;
         Uri data = intent.getData();
         if (data == null || !"rivune".equals(data.getScheme()) || !"auth".equals(data.getHost())) return;
@@ -1440,6 +1457,8 @@ public class MainActivity extends ComponentActivity {
         if (webView != null) {
             webView.stopLoading();
             webView.removeJavascriptInterface("RivuneNative");
+            webView.removeJavascriptInterface("RivuneShare");
+            if (sharedSongs != null) sharedSongs.detach();
             webView.setWebChromeClient(null);
             webView.setWebViewClient(null);
             if (root != null) root.removeView(webView);
