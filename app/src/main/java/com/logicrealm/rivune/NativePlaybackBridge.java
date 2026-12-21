@@ -1051,6 +1051,9 @@ final class NativePlaybackBridge {
             MediaItem item = TrackMedia.toMediaItem(savedTrack, TrackMedia.BASE_URL);
             if (item == null) return;
             long positionMs = Math.max(0L, prefs.getLong(PREF_LAST_POSITION, 0L));
+            // Restoring at launch only prepares the song. A failure (for example, the site in
+            // maintenance mode) must stay quiet and must not start playback; Play loads it again.
+            cueOnly = true;
             controller.setMediaItem(item, positionMs);
             controller.prepare();
             controller.pause();
