@@ -438,6 +438,7 @@ final class NativePlaybackBridge {
             capabilities.put("externalAuth");
             capabilities.put("sleepTimer");
             capabilities.put("nativeShare");
+            capabilities.put("cueTrack");
             if (NativeGoogleAuth.isAvailable(activity)) capabilities.put("googleSignIn");
             capabilities.put("searchKeyboard");
             capabilities.put("jumpTo");
@@ -562,6 +563,9 @@ final class NativePlaybackBridge {
                     break;
                 case "playTrack":
                     playTrack(payload);
+                    break;
+                case "cueTrack":
+                    cueTrack(payload);
                     break;
                 case "jumpTo": {
                     // A song already in the native queue: move there instead of rebuilding the
@@ -707,6 +711,26 @@ final class NativePlaybackBridge {
                 }
             }
         }
+        publishState(true);
+    }
+
+    /**
+     * Loads a shared song without starting it: the stream is prepared so Play starts quickly,
+     * and playback stays paused until the listener presses Play.
+     */
+    private void cueTrack(JSONObject payload) {
+        JSONObject track = payload.optJSONObject("track");
+        String trackId = TrackMedia.id(track);
+        if (trackId == null) return;
+        MediaItem item = toMediaItem(track);
+        if (item == null) return;
+        remember(trackId, track);
+        stopShuffleSession();
+        controller.setShuffleModeEnabled(false);
+        controller.setMediaItem(item, 0L);
+        controller.prepare();
+        controller.pause();
+        consecutiveErrors = 0;
         publishState(true);
     }
 
