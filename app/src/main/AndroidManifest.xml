@@ -56,6 +56,14 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="rivune" android:host="auth" />
             </intent-filter>
+            <!-- Share an MP3 from another app to RIVUNE: it appears in the share sheet and uploads
+                 to the listener's account after they confirm (see SharedSongBridge). -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="audio/mpeg" />
+                <data android:mimeType="audio/mp3" />
+            </intent-filter>
             <!-- Shared playlist links: https://rivune.page.gd/?pl=<token>
                  Verified through https://rivune.page.gd/.well-known/assetlinks.json -->
             <intent-filter android:autoVerify="true">

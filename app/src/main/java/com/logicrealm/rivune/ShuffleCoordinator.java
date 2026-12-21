@@ -44,6 +44,10 @@ final class ShuffleCoordinator implements Player.Listener {
     static final String ARG_START_ID = "startId";
     static final String ARG_CURSOR = "cursor";
     static final String ARG_WRAPPED = "wrapped";
+    /** Library order (ascending id, wrapping) instead of a random batch order. */
+    static final String ARG_SEQUENTIAL = "sequential";
+    /** Library order used when sequential: popular, alphabetical or newest (the website's sort). */
+    static final String ARG_SORT = "sort";
 
     /** Immutable snapshot readable from any thread. */
     static final class Status {
@@ -87,6 +91,8 @@ final class ShuffleCoordinator implements Player.Listener {
     private boolean inFlight;
     private boolean cycleComplete;
     private boolean wrapped;
+    private boolean sequential;
+    private String sortKey = "";
     private long startId;
     private long cursor;
     private long knownTotal = -1L;
@@ -100,7 +106,7 @@ final class ShuffleCoordinator implements Player.Listener {
 
     // ---- Commands -------------------------------------------------------
 
-    void start(long newStartId, long newCursor, boolean newWrapped) {
+    void start(long newStartId, long newCursor, boolean newWrapped, boolean newSequential, String newSort) {
         if (released || newStartId <= 0L) return;
         generation++;
         main.removeCallbacks(prefetchRunnable);
@@ -110,9 +116,19 @@ final class ShuffleCoordinator implements Player.Listener {
         knownTotal = -1L;
         lastRequestAt = 0L;
         startId = newStartId;
-        cursor = newCursor > 0L ? newCursor : newStartId;
+        // 0 means "from the start song"; a negative cursor is a sorted-order position marker (-1 = start song).
+        cursor = newCursor != 0L ? newCursor : newStartId;
         wrapped = newWrapped;
+        sequential = newSequential;
+        sortKey = newSort == null ? "" : newSort;
         enabled = true;
+
+        if (sequential) {
+            // Continue in library order from the playing song: drop the random songs queued after it.
+            int current = player.getCurrentMediaItemIndex();
+            int count = player.getMediaItemCount();
+            if (current >= 0 && count > current + 1) player.removeMediaItems(current + 1, count);
+        }
 
         recent.clear();
         for (int i = 0; i < player.getMediaItemCount(); i++) {
@@ -198,6 +214,7 @@ final class ShuffleCoordinator implements Player.Listener {
         } else {
             url = TrackMedia.BASE_URL + "api-shuffle.php?mode=batch&limit=" + BATCH_SIZE
                     + "&start=" + startId + "&cursor=" + cursor
+                    + (sortKey.isEmpty() ? "" : "&sort=" + sortKey)
                     + "&wrapped=" + (wrapped ? "1" : "0");
         }
 
@@ -248,7 +265,17 @@ final class ShuffleCoordinator implements Player.Listener {
             cursor = json.optLong("cursor", cursor);
             wrapped = json.optBoolean("wrapped", wrapped);
         } else if (json.optBoolean("cycle_complete", false)) {
-            cycleComplete = true;
+            if (sequential) {
+                // Library order: go round again, starting just before the song the session began on.
+                if (sortKey.isEmpty()) {
+                    cursor = startId > 1L ? startId - 1L : startId;
+                } else {
+                    cursor = json.optLong("start_cursor", 0L);
+                }
+                wrapped = false;
+            } else {
+                cycleComplete = true;
+            }
         } else {
             scheduleRetryAfterFailure();
             return;
@@ -259,14 +286,15 @@ final class ShuffleCoordinator implements Player.Listener {
         for (int i = 0; i < tracks.length(); i++) {
             JSONObject track = tracks.optJSONObject(i);
             String id = TrackMedia.id(track);
-            if (id == null || recent.contains(id) || upcoming.contains(id)) continue;
+            // Library order may come back around to songs played earlier, so 'recent' is not used there.
+            if (id == null || (!sequential && recent.contains(id)) || upcoming.contains(id)) continue;
             MediaItem item = TrackMedia.toMediaItem(track, TrackMedia.BASE_URL);
             if (item == null) continue;
             items.add(item);
             upcoming.add(id);
         }
         // Shuffle inside the batch only; the cursor always follows the server.
-        Collections.shuffle(items);
+        if (!sequential) Collections.shuffle(items);
         for (MediaItem item : items) remember(item.mediaId);
 
         append(items);

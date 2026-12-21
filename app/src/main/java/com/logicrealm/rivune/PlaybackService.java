@@ -10,12 +10,19 @@ import android.content.Intent;
 
 import androidx.media3.datasource.DataSourceBitmapLoader;
 import androidx.media3.datasource.DataSpec;
+import androidx.media3.datasource.DataSource;
+import androidx.media3.datasource.TransferListener;
+import android.net.Uri;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.ResolvingDataSource;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 
+import android.util.Log;
+
+import java.io.IOException;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import androidx.media3.common.AudioAttributes;
@@ -48,6 +55,65 @@ public final class PlaybackService extends MediaSessionService {
 
     static String webCookie() {
         return webCookie;
+    }
+
+    /** Rejects stream.php answers that are not audio, with the status and content type in the message. */
+    private static final class AudioResponseCheck implements DataSource {
+        private final DefaultHttpDataSource http;
+        private boolean streamTarget;
+
+        AudioResponseCheck(DefaultHttpDataSource http) {
+            this.http = http;
+        }
+
+        @Override
+        public void addTransferListener(TransferListener transferListener) {
+            http.addTransferListener(transferListener);
+        }
+
+        @Override
+        public long open(DataSpec dataSpec) throws IOException {
+            String path = dataSpec.uri.getPath();
+            streamTarget = path != null && path.endsWith("stream.php");
+            long length = http.open(dataSpec);
+            if (!streamTarget) return length;
+            int status = http.getResponseCode();
+            String type = null;
+            Map<String, List<String>> headers = http.getResponseHeaders();
+            for (Map.Entry<String, List<String>> header : headers.entrySet()) {
+                if (header.getKey() != null && "content-type".equalsIgnoreCase(header.getKey())
+                        && header.getValue() != null && !header.getValue().isEmpty()) {
+                    type = header.getValue().get(0);
+                }
+            }
+            String lower = type == null ? "" : type.toLowerCase(java.util.Locale.ROOT);
+            if (lower.startsWith("audio/") || lower.startsWith("application/octet-stream")) return length;
+            http.close();
+            String message = "Stream answered HTTP " + status + " with " + (type == null ? "no content type" : type)
+                    + " instead of audio (" + dataSpec.uri.getPath() + ")";
+            Log.e("RivuneStream", message);
+            throw new IOException(message);
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) throws IOException {
+            return http.read(buffer, offset, length);
+        }
+
+        @Override
+        public Uri getUri() {
+            return http.getUri();
+        }
+
+        @Override
+        public Map<String, List<String>> getResponseHeaders() {
+            return http.getResponseHeaders();
+        }
+
+        @Override
+        public void close() throws IOException {
+            http.close();
+        }
     }
 
     private ExoPlayer player;
@@ -104,8 +170,12 @@ public final class PlaybackService extends MediaSessionService {
                 .setDefaultRequestProperties(requestHeaders);
         // The cookie is attached per request (not once at service creation), so
         // a long-lived service keeps working after the WebView refreshes it.
+        // Audio streams must come back as audio. A text/HTML answer (error page, challenge page,
+        // maintenance page) is turned into a clear error that names the HTTP status and type,
+        // instead of an unreadable "container unsupported" message.
+        DataSource.Factory checkedFactory = () -> new AudioResponseCheck(httpFactory.createDataSource());
         ResolvingDataSource.Factory cookieFactory = new ResolvingDataSource.Factory(
-                httpFactory,
+                checkedFactory,
                 (DataSpec dataSpec) -> {
                     String cookie = webCookie;
                     String host = dataSpec.uri.getHost();
@@ -201,7 +271,9 @@ public final class PlaybackService extends MediaSessionService {
                     shuffle.start(
                             args.getLong(ShuffleCoordinator.ARG_START_ID, 0L),
                             args.getLong(ShuffleCoordinator.ARG_CURSOR, 0L),
-                            args.getBoolean(ShuffleCoordinator.ARG_WRAPPED, false));
+                            args.getBoolean(ShuffleCoordinator.ARG_WRAPPED, false),
+                            args.getBoolean(ShuffleCoordinator.ARG_SEQUENTIAL, false),
+                            args.getString(ShuffleCoordinator.ARG_SORT, ""));
                     return Futures.immediateFuture(new SessionResult(SessionResult.RESULT_SUCCESS));
                 }
                 if (ShuffleCoordinator.CMD_STOP.equals(customCommand.customAction)) {

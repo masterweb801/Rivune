@@ -89,9 +89,16 @@ final class NativePlaybackBridge {
     private int nativeRepeatMode = Player.REPEAT_MODE_ALL;
     /** Null until this bridge has asked for a change; then the service status decides. */
     private Boolean shuffleIntent;
+    /** Leaving Shuffle: the service keeps walking the library in order. Not reported as shuffle. */
+    private boolean sequentialSession;
     private int consecutiveErrors;
     /** Track that already got one same-track retry after a load error. */
     private String retriedTrackId;
+    /**
+     * True while a shared song is only preloaded and the listener has not pressed Play.
+     * Load errors stay quiet and never start playback in this state.
+     */
+    private boolean cueOnly;
     private boolean publishScheduled;
     private boolean fullStatePending;
     private String lastSeekDiagnosticTrackId;
@@ -126,6 +133,12 @@ final class NativePlaybackBridge {
 
         @Override
         public void onPlayerError(PlaybackException error) {
+            if (cueOnly) {
+                // A shared song was only preloaded. Nothing has asked for playback, so do not
+                // retry, skip or show an error; Play will load it again when tapped.
+                Log.w(TAG, "Preload of a shared song failed: " + error.getErrorCodeName());
+                return;
+            }
             StringBuilder details = new StringBuilder()
                     .append(error.getErrorCodeName())
                     .append(" (")
@@ -143,9 +156,13 @@ final class NativePlaybackBridge {
             }
             String message = details.toString();
             Log.e(TAG, message, error);
+            // The site answers 503 while maintenance mode is on; say that plainly.
+            final String shownMessage = message.contains("Response code: 503")
+                    ? "RIVUNE is under maintenance. Please try again later."
+                    : message;
 
             activity.runOnUiThread(() -> Toast.makeText(
-                    activity, "RIVUNE playback error: " + message,
+                    activity, "RIVUNE playback error: " + shownMessage,
                     Toast.LENGTH_LONG
             ).show());
             handleLoadFailure(error.getErrorCodeName(), message, currentTrackId());
@@ -436,8 +453,11 @@ final class NativePlaybackBridge {
             capabilities.put("externalAuth");
             capabilities.put("sleepTimer");
             capabilities.put("nativeShare");
+            capabilities.put("cueTrack");
             if (NativeGoogleAuth.isAvailable(activity)) capabilities.put("googleSignIn");
             capabilities.put("searchKeyboard");
+            capabilities.put("jumpTo");
+            capabilities.put("sequentialShuffle");
             info.put("capabilities", capabilities);
         } catch (JSONException ignored) {
             // Constant keys; cannot fail.
@@ -559,7 +579,30 @@ final class NativePlaybackBridge {
                 case "playTrack":
                     playTrack(payload);
                     break;
+                case "cueTrack":
+                    cueTrack(payload);
+                    break;
+                case "jumpTo": {
+                    // A song already in the native queue: move there instead of rebuilding the
+                    // queue (which would restart shuffle). Falls back to playTrack otherwise.
+                    String jumpId = payload.optString("trackId", "");
+                    int found = -1;
+                    for (int i = 0; i < controller.getMediaItemCount() && !jumpId.isEmpty(); i++) {
+                        if (jumpId.equals(controller.getMediaItemAt(i).mediaId)) { found = i; break; }
+                    }
+                    if (found >= 0) {
+                        cueOnly = false;
+                        if (controller.getPlaybackState() == Player.STATE_IDLE) controller.prepare();
+                        controller.seekTo(found, 0L);
+                        controller.play();
+                    } else {
+                        JSONObject fallback = payload.optJSONObject("fallback");
+                        if (fallback != null) playTrack(fallback);
+                    }
+                    break;
+                }
                 case "play":
+                    cueOnly = false;
                     if (controller.getPlaybackState() == Player.STATE_IDLE
                             && controller.getMediaItemCount() > 0) {
                         controller.prepare(); // e.g. resuming after a playback error
@@ -607,7 +650,13 @@ final class NativePlaybackBridge {
                     // Never use Media3's built-in shuffle order: the website's
                     // cursor shuffle is the only shuffle. Leaving shuffle stops it.
                     controller.setShuffleModeEnabled(false);
-                    if (!payload.optBoolean("enabled", false)) stopShuffleSession();
+                    if (!payload.optBoolean("enabled", false)) {
+                        if (payload.has("continueFrom") && !payload.isNull("continueFrom")) {
+                            continueInOrder(payload.optString("continueFrom", ""), payload.optString("sort", ""));
+                        } else {
+                            stopShuffleSession();
+                        }
+                    }
                     publishState(true);
                     break;
                 default:
@@ -682,11 +731,33 @@ final class NativePlaybackBridge {
         publishState(true);
     }
 
+    /**
+     * Loads a shared song without starting it: the stream is prepared so Play starts quickly,
+     * and playback stays paused until the listener presses Play.
+     */
+    private void cueTrack(JSONObject payload) {
+        JSONObject track = payload.optJSONObject("track");
+        String trackId = TrackMedia.id(track);
+        if (trackId == null) return;
+        MediaItem item = toMediaItem(track);
+        if (item == null) return;
+        remember(trackId, track);
+        stopShuffleSession();
+        controller.setShuffleModeEnabled(false);
+        cueOnly = true;
+        controller.setMediaItem(item, 0L);
+        controller.prepare();
+        controller.pause();
+        consecutiveErrors = 0;
+        publishState(true);
+    }
+
     private void playTrack(JSONObject payload) {
         JSONObject selectedTrack = payload.optJSONObject("track");
         String selectedId = TrackMedia.id(selectedTrack);
         if (selectedId == null) return;
         remember(selectedId, selectedTrack);
+        cueOnly = false;
         readTracks(payload);
 
         MediaItem selectedItem = toMediaItem(selectedTrack);
@@ -744,6 +815,12 @@ final class NativePlaybackBridge {
             controller.setRepeatMode(Player.REPEAT_MODE_OFF);
             return;
         }
+        if (sequentialSession) {
+            // The service keeps walking the library in order; only the single-song repeat changes.
+            nativeRepeatMode = "loop-one".equals(mode) ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF;
+            controller.setRepeatMode(nativeRepeatMode);
+            return;
+        }
         nativeRepeatMode = "loop-one".equals(mode)
                 ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_ALL;
         controller.setShuffleModeEnabled(false);
@@ -776,9 +853,38 @@ final class NativePlaybackBridge {
         args.putLong(ShuffleCoordinator.ARG_START_ID, startId);
         args.putLong(ShuffleCoordinator.ARG_CURSOR, cursor > 0L ? cursor : startId);
         args.putBoolean(ShuffleCoordinator.ARG_WRAPPED, wrapped);
+        args.putBoolean(ShuffleCoordinator.ARG_SEQUENTIAL, false);
+        args.putString(ShuffleCoordinator.ARG_SORT, "");
         controller.sendCustomCommand(
                 new SessionCommand(ShuffleCoordinator.CMD_START, Bundle.EMPTY), args);
         shuffleIntent = Boolean.TRUE;
+        sequentialSession = false;
+    }
+
+    /** Shuffle switched off: keep playing from the current song in library order. */
+    private void continueInOrder(String fromId, String sort) {
+        long from = 0L;
+        try {
+            from = Long.parseLong(fromId);
+        } catch (NumberFormatException ignored) {
+            // Not a library id: nothing to continue from.
+        }
+        if (controller == null || from <= 0L) {
+            stopShuffleSession();
+            return;
+        }
+        Bundle args = new Bundle();
+        boolean sorted = "popular".equals(sort) || "alphabetical".equals(sort) || "newest".equals(sort);
+        args.putLong(ShuffleCoordinator.ARG_START_ID, from);
+        // Sorted order: -1 asks the server to find the song's place in that order.
+        args.putLong(ShuffleCoordinator.ARG_CURSOR, sorted ? -1L : from);
+        args.putBoolean(ShuffleCoordinator.ARG_WRAPPED, false);
+        args.putBoolean(ShuffleCoordinator.ARG_SEQUENTIAL, true);
+        args.putString(ShuffleCoordinator.ARG_SORT, sorted ? sort : "");
+        controller.sendCustomCommand(
+                new SessionCommand(ShuffleCoordinator.CMD_START, Bundle.EMPTY), args);
+        shuffleIntent = Boolean.TRUE;
+        sequentialSession = true;
     }
 
     private void stopShuffleSession() {
@@ -786,6 +892,7 @@ final class NativePlaybackBridge {
         controller.sendCustomCommand(
                 new SessionCommand(ShuffleCoordinator.CMD_STOP, Bundle.EMPTY), Bundle.EMPTY);
         shuffleIntent = Boolean.FALSE;
+        sequentialSession = false;
     }
 
     // ---- Queue handling ---------------------------------------------------------------
@@ -944,6 +1051,9 @@ final class NativePlaybackBridge {
             MediaItem item = TrackMedia.toMediaItem(savedTrack, TrackMedia.BASE_URL);
             if (item == null) return;
             long positionMs = Math.max(0L, prefs.getLong(PREF_LAST_POSITION, 0L));
+            // Restoring at launch only prepares the song. A failure (for example, the site in
+            // maintenance mode) must stay quiet and must not start playback; Play loads it again.
+            cueOnly = true;
             controller.setMediaItem(item, positionMs);
             controller.prepare();
             controller.pause();
@@ -988,7 +1098,7 @@ final class NativePlaybackBridge {
             long buffered = controller.getBufferedPosition();
             if (buffered == C.TIME_UNSET || buffered < 0) buffered = 0;
 
-            boolean shuffle = isShuffleActive();
+            boolean shuffle = isShuffleActive() && !sequentialSession;
             JSONObject state = new JSONObject();
             String trackId = currentTrackId();
             state.put("trackId", trackId == null ? JSONObject.NULL : TrackMedia.jsonId(trackId));
