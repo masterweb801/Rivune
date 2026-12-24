@@ -35,9 +35,6 @@ public final class ShareConvertActivity extends Activity {
     /** Intent action that tells MainActivity a converted song is waiting. */
     static final String ACTION_CONVERTED = "com.logicrealm.rivune.SHARED_CONVERTED";
     static final long MAX_SECONDS = 7L * 60L;
-    /** Opened from the Upload button: starts by letting the listener pick a song. */
-    static final String ACTION_PICK = "com.logicrealm.rivune.PICK_SONG";
-    private static final int REQUEST_PICK_SONG = 5101;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private Uri source;
@@ -68,59 +65,20 @@ public final class ShareConvertActivity extends Activity {
         progress = findViewById(R.id.share_progress);
         convertButton = findViewById(R.id.share_convert);
         cancelButton = findViewById(R.id.share_cancel);
-        Button chooseButton = findViewById(R.id.share_choose);
 
         convertButton.setOnClickListener(view -> startConvert());
         cancelButton.setOnClickListener(view -> onCancel());
-        chooseButton.setOnClickListener(view -> pickSong());
         convertButton.setEnabled(false);
 
         Intent intent = getIntent();
         Uri uri = Build.VERSION.SDK_INT >= 33
                 ? intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class)
                 : intent.getParcelableExtra(Intent.EXTRA_STREAM);
-        if (uri != null) {
-            setSource(uri);
-        } else if (state == null) {
-            pickSong();
-        }
-    }
-
-    private void pickSong() {
-        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                .addCategory(Intent.CATEGORY_OPENABLE)
-                .setType("audio/*");
-        try {
-            startActivityForResult(pick, REQUEST_PICK_SONG);
-        } catch (android.content.ActivityNotFoundException error) {
-            statusView.setText("No file picker is available on this phone.");
-        }
-    }
-
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQUEST_PICK_SONG) return;
-        Uri picked = resultCode == RESULT_OK && data != null ? data.getData() : null;
-        if (picked == null) {
-            if (source == null) finish();   // nothing chosen: back to the library
-            return;
-        }
-        String type = getContentResolver().getType(picked);
-        String name = displayName(picked);
-        boolean isMp3 = "audio/mpeg".equals(type) || "audio/mp3".equals(type) || name.toLowerCase(java.util.Locale.ROOT).endsWith(".mp3");
-        if (isMp3) {
-            // MP3s need no conversion: hand them to the library, which shows the upload card.
-            Intent handoff = new Intent(this, MainActivity.class)
-                    .setAction(Intent.ACTION_SEND)
-                    .setType("audio/mpeg")
-                    .putExtra(Intent.EXTRA_STREAM, picked)
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-            startActivity(handoff);
+        if (uri == null) {
             finish();
             return;
         }
-        setSource(picked);
+        setSource(uri);
     }
 
     private void setSource(Uri uri) {

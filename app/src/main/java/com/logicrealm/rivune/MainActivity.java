@@ -85,6 +85,7 @@ public class MainActivity extends ComponentActivity {
     private static final Pattern AUTH_CODE = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern AUTH_PROFILE = Pattern.compile("[A-Za-z0-9_-]{0,2000}");
     private static final int REQUEST_FILE_CHOOSER = 4101;
+    private static final int REQUEST_SONG_PICK = 4102;
     private String pendingStartUrl;
     private ValueCallback<Uri[]> fileChooserCallback;
     private static final String LATEST_RELEASE_API =
@@ -893,11 +894,12 @@ public class MainActivity extends ComponentActivity {
                 @Override
                 public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
                         FileChooserParams params) {
-                    // Uploads open the RIVUNE upload screen, which picks any audio format and converts it.
+                    // The Choose button opens the phone's file manager for any audio format.
                     callback.onReceiveValue(null);
                     try {
-                        startActivity(new Intent(MainActivity.this, ShareConvertActivity.class)
-                                .setAction(ShareConvertActivity.ACTION_PICK));
+                        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                                .addCategory(Intent.CATEGORY_OPENABLE)
+                                .setType("audio/*"), REQUEST_SONG_PICK);
                     } catch (ActivityNotFoundException | SecurityException error) {
                         return false;
                     }
@@ -1287,6 +1289,11 @@ public class MainActivity extends ComponentActivity {
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQUEST_SONG_PICK) {
+            Uri picked = resultCode == RESULT_OK && data != null ? data.getData() : null;
+            if (picked != null) openPickedSong(picked);
+            return;
+        }
         if (requestCode == REQUEST_FILE_CHOOSER) {
             if (fileChooserCallback != null) {
                 fileChooserCallback.onReceiveValue(
@@ -1396,6 +1403,33 @@ public class MainActivity extends ComponentActivity {
         if (webView != null) {
             webView.evaluateJavascript("window.dispatchEvent(new Event('rivune:shared-song'))", null);
         }
+    }
+
+    /** A song chosen with the Choose button: MP3s go straight to the upload card, others are converted first. */
+    private void openPickedSong(Uri uri) {
+        String type = getContentResolver().getType(uri);
+        String name = "";
+        try (android.database.Cursor cursor = getContentResolver().query(uri,
+                new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0)) name = cursor.getString(0);
+        } catch (RuntimeException ignored) {
+            // The name is only used to recognise MP3 files.
+        }
+        boolean isMp3 = "audio/mpeg".equals(type) || "audio/mp3".equals(type)
+                || name.toLowerCase(java.util.Locale.ROOT).endsWith(".mp3");
+        if (isMp3) {
+            Intent send = new Intent(Intent.ACTION_SEND)
+                    .setType("audio/mpeg")
+                    .putExtra(Intent.EXTRA_STREAM, uri)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            if (sharedSongs != null) sharedSongs.accept(send, this::notifySharedSong);
+            return;
+        }
+        startActivity(new Intent(this, ShareConvertActivity.class)
+                .setAction(Intent.ACTION_SEND)
+                .setType(type == null ? "audio/*" : type)
+                .putExtra(Intent.EXTRA_STREAM, uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
     }
 
     /** rivune://auth?code=...: trade the one-time code for a session inside this WebView. */
