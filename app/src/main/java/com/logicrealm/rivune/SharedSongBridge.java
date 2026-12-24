@@ -133,6 +133,73 @@ final class SharedSongBridge {
         }
     }
 
+    private static Uri streamExtra(Intent intent) {
+        if (Build.VERSION.SDK_INT >= 33) return intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class);
+        return intent.getParcelableExtra(Intent.EXTRA_STREAM);
+    }
+
+    private void copyIn(Uri uri, String type, Runnable onReady) {
+        ContentResolver resolver = activity.getContentResolver();
+        String displayName = "";
+        long knownSize = -1;
+        try (Cursor cursor = resolver.query(uri, new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                displayName = cursor.isNull(0) ? "" : cursor.getString(0);
+                knownSize = cursor.isNull(1) ? -1 : cursor.getLong(1);
+            }
+        } catch (RuntimeException ignored) {
+            // Some providers do not answer queries; the copy below still runs.
+        }
+        boolean isMp3 = type.equals("audio/mpeg") || type.equals("audio/mp3")
+                || displayName.toLowerCase(Locale.ROOT).endsWith(".mp3");
+        if (!isMp3) {
+            toast("Only MP3 songs can be shared to RIVUNE.");
+            return;
+        }
+        if (knownSize > MAX_BYTES) {
+            toast("That song is too big. The limit is 15 MB.");
+            return;
+        }
+        if (displayName.isEmpty()) displayName = "shared-song.mp3";
+        dir.mkdirs();
+        File target = new File(dir, "song.mp3");
+        long copied = 0;
+        try (InputStream in = resolver.openInputStream(uri);
+             OutputStream out = new FileOutputStream(target)) {
+            if (in == null) throw new java.io.IOException("no stream");
+            byte[] buffer = new byte[64 * 1024];
+            int read;
+            while ((read = in.read(buffer)) != -1) {
+                copied += read;
+                if (copied > MAX_BYTES) {
+                    out.close();
+                    target.delete();
+                    toast("That song is too big. The limit is 15 MB.");
+                    return;
+                }
+                out.write(buffer, 0, read);
+            }
+        } catch (java.io.IOException | SecurityException error) {
+            target.delete();
+            toast("Could not read the shared song. Try sharing it again.");
+            return;
+        }
+        synchronized (lock) {
+            file = target;
+            name = displayName;
+            size = copied;
+        }
+        if (onReady != null) activity.runOnUiThread(onReady);
+    }
+
+    /** Shows a short message and closes the upload screen, which was still preparing the song. */
+    private void toast(String message) {
+        activity.runOnUiThread(() -> {
+            Toast.makeText(activity, message, Toast.LENGTH_LONG).show();
+            if (screen != null) screen.onShareCleared();
+        });
+    }
+
     /** The page asks for the rights step: the upload screen shows it. */
     @JavascriptInterface
     public void confirm() {
