@@ -122,7 +122,11 @@ public final class ShareConvertActivity extends Activity {
             } catch (RuntimeException ignored) {
                 // Tags are optional; the listener can type them.
             } finally {
-                retriever.release();
+                try {
+                    retriever.release();
+                } catch (Exception ignored) {
+                    // Nothing to release after a failed read.
+                }
             }
             Bitmap bitmap = picture == null ? null : BitmapFactory.decodeByteArray(picture, 0, picture.length);
             final String foundTitle = title;
