@@ -1402,6 +1402,11 @@ public class MainActivity extends ComponentActivity {
     private void handleAuthIntent(Intent intent) {
         if (intent == null) return;
         if (handleWidgetIntent(intent)) return;
+        if (ShareConvertActivity.ACTION_CONVERTED.equals(intent.getAction())) {
+            intent.setAction(null); // take each converted song once
+            if (sharedSongs != null) sharedSongs.takeConverted(this::notifySharedSong);
+            return;
+        }
         if (sharedSongs != null && sharedSongs.accept(intent, this::notifySharedSong)) {
             intent.setAction(null); // take each share once, even if the activity is recreated
             return;

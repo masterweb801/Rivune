@@ -61,7 +61,50 @@ final class SharedSongBridge {
         Uri uri = streamExtra(intent);
         if (uri == null) return false;
         String type = intent.getType() == null ? "" : intent.getType().toLowerCase(Locale.ROOT);
+        if (type.startsWith("audio/") && !isMp3Type(type)) {
+            // Other audio formats are converted to MP3 on the phone first (ShareConvertActivity).
+            Intent convert = new Intent(activity, ShareConvertActivity.class)
+                    .setAction(Intent.ACTION_SEND)
+                    .setType(type)
+                    .putExtra(Intent.EXTRA_STREAM, uri)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            activity.startActivity(convert);
+            return true;
+        }
         new Thread(() -> copyIn(uri, type, onReady), "rivune-share-copy").start();
+        return true;
+    }
+
+    private static boolean isMp3Type(String type) {
+        return type.equals("audio/mpeg") || type.equals("audio/mp3");
+    }
+
+    private static File offeredFile;
+    private static String offeredName;
+
+    /** Called by ShareConvertActivity with the converted MP3 once it is written. */
+    static synchronized void offerConverted(File file, String name) {
+        offeredFile = file;
+        offeredName = name;
+    }
+
+    /** Takes a converted song offered by ShareConvertActivity and makes it the pending share. */
+    boolean takeConverted(Runnable onReady) {
+        File converted;
+        String convertedName;
+        synchronized (SharedSongBridge.class) {
+            converted = offeredFile;
+            convertedName = offeredName;
+            offeredFile = null;
+            offeredName = null;
+        }
+        if (converted == null || !converted.isFile()) return false;
+        synchronized (lock) {
+            file = converted;
+            name = convertedName == null ? "shared-song.mp3" : convertedName;
+            size = converted.length();
+        }
+        if (onReady != null) onReady.run();
         return true;
     }
 
