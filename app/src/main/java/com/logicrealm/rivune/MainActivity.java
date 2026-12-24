@@ -893,12 +893,12 @@ public class MainActivity extends ComponentActivity {
                 @Override
                 public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
                         FileChooserParams params) {
-                    if (fileChooserCallback != null) fileChooserCallback.onReceiveValue(null);
-                    fileChooserCallback = callback;
+                    // Uploads open the RIVUNE upload screen, which picks any audio format and converts it.
+                    callback.onReceiveValue(null);
                     try {
-                        startActivityForResult(params.createIntent(), REQUEST_FILE_CHOOSER);
+                        startActivity(new Intent(MainActivity.this, ShareConvertActivity.class)
+                                .setAction(ShareConvertActivity.ACTION_PICK));
                     } catch (ActivityNotFoundException | SecurityException error) {
-                        fileChooserCallback = null;
                         return false;
                     }
                     return true;

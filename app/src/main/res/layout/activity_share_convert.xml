@@ -37,6 +37,13 @@
             android:maxLines="2"
             android:textSize="14sp" />
 
+        <Button
+            android:id="@+id/share_choose"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Choose a song" />
+
         <EditText
             android:id="@+id/share_title"
             android:layout_width="match_parent"
