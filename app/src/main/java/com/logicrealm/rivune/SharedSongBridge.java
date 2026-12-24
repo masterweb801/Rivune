@@ -1,7 +1,6 @@
 package com.logicrealm.rivune;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.ContentResolver;
 import android.content.Intent;
 import android.database.Cursor;
@@ -9,6 +8,15 @@ import android.net.Uri;
 import android.os.Build;
 import android.provider.OpenableColumns;
 import android.util.Base64;
+import android.view.Gravity;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.FrameLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import android.widget.Toast;
@@ -41,6 +49,22 @@ final class SharedSongBridge {
     private String name = "";
     private long size;
     private WebView webView;
+
+    // Upload card, shown over the library. Every stage is visible, not only as a toast.
+    private static final int STAGE_NONE = 0;
+    private static final int STAGE_CONFIRM = 1;
+    private static final int STAGE_UPLOADING = 2;
+    private static final int STAGE_ADDED = 3;
+    private static final int STAGE_FAILED = 4;
+    private int stage = STAGE_NONE;     // UI thread only
+    private String cardName = "";       // UI thread only
+    private View card;
+    private TextView cardTitle;
+    private TextView cardBody;
+    private CheckBox cardRights;
+    private ProgressBar cardProgress;
+    private Button cardPrimary;
+    private Button cardSecondary;
 
     SharedSongBridge(Activity activity) {
         this.activity = activity;
@@ -206,7 +230,7 @@ final class SharedSongBridge {
         }
     }
 
-    /** Asks the listener to confirm the rights before the page uploads the pending song. */
+    /** Shows the rights step on the upload card. The page uploads only after Upload is tapped. */
     @JavascriptInterface
     public void confirm() {
         final String songName;
@@ -214,19 +238,18 @@ final class SharedSongBridge {
             if (file == null) return;
             songName = name;
         }
+        activity.runOnUiThread(() -> showStage(STAGE_CONFIRM, songName, ""));
+    }
+
+    /** The page reports its progress: "uploading", "added" or "failed" with a message. */
+    @JavascriptInterface
+    public void report(String stageName, String message) {
+        final String text = message == null ? "" : message;
+        final String next = stageName == null ? "" : stageName;
         activity.runOnUiThread(() -> {
-            if (activity.isFinishing()) return;
-            new AlertDialog.Builder(activity)
-                    .setTitle("Upload to RIVUNE?")
-                    .setMessage("\u201C" + songName + "\u201D will join the public library. "
-                            + "Only upload music you have the right to share.")
-                    .setPositiveButton("Upload", (dialog, which) -> {
-                        WebView view = webView;
-                        if (view != null) view.evaluateJavascript("window.RivuneUploads&&RivuneUploads.uploadShared()", null);
-                    })
-                    .setNegativeButton("Cancel", (dialog, which) -> clear())
-                    .setOnCancelListener(dialog -> clear())
-                    .show();
+            if ("uploading".equals(next)) showStage(STAGE_UPLOADING, cardName, "");
+            else if ("added".equals(next)) showStage(STAGE_ADDED, cardName, text);
+            else if ("failed".equals(next)) showStage(STAGE_FAILED, cardName, text);
         });
     }
 
@@ -239,5 +262,84 @@ final class SharedSongBridge {
             name = "";
             size = 0;
         }
+        // Older pages clear the song without reporting a result; hide the card then.
+        activity.runOnUiThread(() -> {
+            if (stage == STAGE_CONFIRM || stage == STAGE_UPLOADING) hideCard();
+        });
+    }
+
+    private void showStage(int next, String songName, String message) {
+        ensureCard();
+        stage = next;
+        cardName = songName;
+        card.setVisibility(View.VISIBLE);
+        boolean confirming = next == STAGE_CONFIRM;
+        boolean uploading = next == STAGE_UPLOADING;
+        cardRights.setVisibility(confirming ? View.VISIBLE : View.GONE);
+        cardRights.setChecked(false);
+        cardProgress.setVisibility(uploading ? View.VISIBLE : View.GONE);
+        cardSecondary.setVisibility(confirming ? View.VISIBLE : View.GONE);
+        cardPrimary.setVisibility(uploading ? View.GONE : View.VISIBLE);
+        cardPrimary.setEnabled(!confirming);
+
+        if (confirming) {
+            cardTitle.setText("Upload to RIVUNE?");
+            cardBody.setText("\u201C" + songName + "\u201D will join the public library. Only upload music you have the right to share.");
+            cardPrimary.setText("Upload");
+        } else if (uploading) {
+            cardTitle.setText("Uploading\u2026");
+            cardBody.setText("\u201C" + songName + "\u201D");
+        } else if (next == STAGE_ADDED) {
+            cardTitle.setText("Added to the library");
+            cardBody.setText(message.isEmpty() ? "\u201C" + songName + "\u201D" : message);
+            cardPrimary.setText("Done");
+        } else {
+            cardTitle.setText("Upload failed");
+            cardBody.setText(message.isEmpty() ? "Couldn\u2019t upload this song." : message);
+            cardPrimary.setText("Close");
+        }
+    }
+
+    private void ensureCard() {
+        if (card != null) return;
+        ViewGroup content = activity.findViewById(android.R.id.content);
+        card = LayoutInflater.from(activity).inflate(R.layout.view_shared_song_card, content, false);
+        cardTitle = card.findViewById(R.id.card_title);
+        cardBody = card.findViewById(R.id.card_body);
+        cardRights = card.findViewById(R.id.card_rights);
+        cardProgress = card.findViewById(R.id.card_progress);
+        cardPrimary = card.findViewById(R.id.card_primary);
+        cardSecondary = card.findViewById(R.id.card_secondary);
+        cardRights.setOnCheckedChangeListener((button, checked) -> {
+            if (stage == STAGE_CONFIRM) cardPrimary.setEnabled(checked);
+        });
+        cardPrimary.setOnClickListener(view -> onPrimary());
+        cardSecondary.setOnClickListener(view -> clear());
+        float density = activity.getResources().getDisplayMetrics().density;
+        int margin = Math.round(12 * density);
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+        params.setMargins(margin, 0, margin, margin);
+        content.addView(card, params);
+        card.setVisibility(View.GONE);
+    }
+
+    private void onPrimary() {
+        if (stage == STAGE_CONFIRM) {
+            WebView view = webView;
+            if (view == null) {
+                showStage(STAGE_FAILED, cardName, "Open RIVUNE and share the song again.");
+                return;
+            }
+            showStage(STAGE_UPLOADING, cardName, "");
+            view.evaluateJavascript("window.RivuneUploads&&RivuneUploads.uploadShared()", null);
+        } else {
+            hideCard();
+        }
+    }
+
+    private void hideCard() {
+        stage = STAGE_NONE;
+        if (card != null) card.setVisibility(View.GONE);
     }
 }
