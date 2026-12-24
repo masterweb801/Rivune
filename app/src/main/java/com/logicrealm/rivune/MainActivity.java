@@ -898,7 +898,8 @@ public class MainActivity extends ComponentActivity {
                 public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
                         FileChooserParams params) {
                     // The Choose button opens the phone's file manager for any audio format.
-                    callback.onReceiveValue(null);
+                    // If that cannot open, return false so the WebView runs the website's own
+                    // chooser, which accepts MP3 only. The callback is answered only on success.
                     try {
                         startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
                                 .addCategory(Intent.CATEGORY_OPENABLE)
@@ -906,6 +907,7 @@ public class MainActivity extends ComponentActivity {
                     } catch (ActivityNotFoundException | SecurityException error) {
                         return false;
                     }
+                    callback.onReceiveValue(null);
                     return true;
                 }
             });
