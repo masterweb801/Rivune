@@ -81,7 +81,7 @@ public final class ShareConvertActivity extends Activity {
                 : intent.getParcelableExtra(Intent.EXTRA_STREAM);
         if (uri != null) {
             setSource(uri);
-        } else if (savedInstanceState == null) {
+        } else if (state == null) {
             pickSong();
         }
     }
