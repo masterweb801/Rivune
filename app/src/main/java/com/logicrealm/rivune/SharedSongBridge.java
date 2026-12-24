@@ -50,21 +50,7 @@ final class SharedSongBridge {
     private long size;
     private WebView webView;
 
-    // Upload card, shown over the library. Every stage is visible, not only as a toast.
-    private static final int STAGE_NONE = 0;
-    private static final int STAGE_CONFIRM = 1;
-    private static final int STAGE_UPLOADING = 2;
-    private static final int STAGE_ADDED = 3;
-    private static final int STAGE_FAILED = 4;
-    private int stage = STAGE_NONE;     // UI thread only
-    private String cardName = "";       // UI thread only
-    private View card;
-    private TextView cardTitle;
-    private TextView cardBody;
-    private CheckBox cardRights;
-    private ProgressBar cardProgress;
-    private Button cardPrimary;
-    private Button cardSecondary;
+    private ShareSongScreen screen;   // UI thread only
 
     SharedSongBridge(Activity activity) {
         this.activity = activity;
@@ -86,15 +72,11 @@ final class SharedSongBridge {
         if (uri == null) return false;
         String type = intent.getType() == null ? "" : intent.getType().toLowerCase(Locale.ROOT);
         if (type.startsWith("audio/") && !isMp3Type(type)) {
-            // Other audio formats are converted to MP3 on the phone first (ShareConvertActivity).
-            Intent convert = new Intent(activity, ShareConvertActivity.class)
-                    .setAction(Intent.ACTION_SEND)
-                    .setType(type)
-                    .putExtra(Intent.EXTRA_STREAM, uri)
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            activity.startActivity(convert);
+            // Other audio formats are converted to MP3 on the phone first, on the upload screen.
+            activity.runOnUiThread(() -> { if (screen != null) screen.open(uri); });
             return true;
         }
+        activity.runOnUiThread(() -> { if (screen != null) screen.preparing(); });
         new Thread(() -> copyIn(uri, type, onReady), "rivune-share-copy").start();
         return true;
     }
@@ -103,99 +85,20 @@ final class SharedSongBridge {
         return type.equals("audio/mpeg") || type.equals("audio/mp3");
     }
 
-    private static File offeredFile;
-    private static String offeredName;
-
-    /** Called by ShareConvertActivity with the converted MP3 once it is written. */
-    static synchronized void offerConverted(File file, String name) {
-        offeredFile = file;
-        offeredName = name;
+    void setScreen(ShareSongScreen screen) {
+        this.screen = screen;
     }
 
-    /** Takes a converted song offered by ShareConvertActivity and makes it the pending share. */
-    boolean takeConverted(Runnable onReady) {
-        File converted;
-        String convertedName;
-        synchronized (SharedSongBridge.class) {
-            converted = offeredFile;
-            convertedName = offeredName;
-            offeredFile = null;
-            offeredName = null;
-        }
-        if (converted == null || !converted.isFile()) return false;
+    /** Makes a converted MP3 the pending share and tells the page, which then asks for the rights step. */
+    void useFile(File converted, String convertedName, Runnable onReady) {
         synchronized (lock) {
             file = converted;
-            name = convertedName == null ? "shared-song.mp3" : convertedName;
+            name = convertedName;
             size = converted.length();
         }
         if (onReady != null) onReady.run();
-        return true;
     }
 
-    private static Uri streamExtra(Intent intent) {
-        if (Build.VERSION.SDK_INT >= 33) return intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class);
-        return intent.getParcelableExtra(Intent.EXTRA_STREAM);
-    }
-
-    private void copyIn(Uri uri, String type, Runnable onReady) {
-        ContentResolver resolver = activity.getContentResolver();
-        String displayName = "";
-        long knownSize = -1;
-        try (Cursor cursor = resolver.query(uri, new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE}, null, null, null)) {
-            if (cursor != null && cursor.moveToFirst()) {
-                displayName = cursor.isNull(0) ? "" : cursor.getString(0);
-                knownSize = cursor.isNull(1) ? -1 : cursor.getLong(1);
-            }
-        } catch (RuntimeException ignored) {
-            // Some providers do not answer queries; the copy below still runs.
-        }
-        boolean isMp3 = type.equals("audio/mpeg") || type.equals("audio/mp3")
-                || displayName.toLowerCase(Locale.ROOT).endsWith(".mp3");
-        if (!isMp3) {
-            toast("Only MP3 songs can be shared to RIVUNE.");
-            return;
-        }
-        if (knownSize > MAX_BYTES) {
-            toast("That song is too big. The limit is 15 MB.");
-            return;
-        }
-        if (displayName.isEmpty()) displayName = "shared-song.mp3";
-        dir.mkdirs();
-        File target = new File(dir, "song.mp3");
-        long copied = 0;
-        try (InputStream in = resolver.openInputStream(uri);
-             OutputStream out = new FileOutputStream(target)) {
-            if (in == null) throw new java.io.IOException("no stream");
-            byte[] buffer = new byte[64 * 1024];
-            int read;
-            while ((read = in.read(buffer)) != -1) {
-                copied += read;
-                if (copied > MAX_BYTES) {
-                    out.close();
-                    target.delete();
-                    toast("That song is too big. The limit is 15 MB.");
-                    return;
-                }
-                out.write(buffer, 0, read);
-            }
-        } catch (java.io.IOException | SecurityException error) {
-            target.delete();
-            toast("Could not read the shared song. Try sharing it again.");
-            return;
-        }
-        synchronized (lock) {
-            file = target;
-            name = displayName;
-            size = copied;
-        }
-        if (onReady != null) activity.runOnUiThread(onReady);
-    }
-
-    private void toast(String message) {
-        activity.runOnUiThread(() -> Toast.makeText(activity, message, Toast.LENGTH_LONG).show());
-    }
-
-    /** Returns {"name":...,"size":...} for the pending song, or "" when none is waiting. */
     @JavascriptInterface
     public String pending() {
         synchronized (lock) {
@@ -230,7 +133,7 @@ final class SharedSongBridge {
         }
     }
 
-    /** Shows the rights step on the upload card. The page uploads only after Upload is tapped. */
+    /** The page asks for the rights step: the upload screen shows it. */
     @JavascriptInterface
     public void confirm() {
         final String songName;
@@ -238,7 +141,7 @@ final class SharedSongBridge {
             if (file == null) return;
             songName = name;
         }
-        activity.runOnUiThread(() -> showStage(STAGE_CONFIRM, songName, ""));
+        activity.runOnUiThread(() -> { if (screen != null) screen.showUpload(ShareSongScreen.STAGE_CONFIRM, songName, ""); });
     }
 
     /** The page reports its progress: "uploading", "added" or "failed" with a message. */
@@ -247,9 +150,14 @@ final class SharedSongBridge {
         final String text = message == null ? "" : message;
         final String next = stageName == null ? "" : stageName;
         activity.runOnUiThread(() -> {
-            if ("uploading".equals(next)) showStage(STAGE_UPLOADING, cardName, "");
-            else if ("added".equals(next)) showStage(STAGE_ADDED, cardName, text);
-            else if ("failed".equals(next)) showStage(STAGE_FAILED, cardName, text);
+            if (screen == null) return;
+            String songName;
+            synchronized (lock) {
+                songName = name;
+            }
+            if ("uploading".equals(next)) screen.showUpload(ShareSongScreen.STAGE_UPLOADING, songName, "");
+            else if ("added".equals(next)) screen.showUpload(ShareSongScreen.STAGE_ADDED, songName, text);
+            else if ("failed".equals(next)) screen.showUpload(ShareSongScreen.STAGE_FAILED, songName, text);
         });
     }
 
@@ -262,84 +170,16 @@ final class SharedSongBridge {
             name = "";
             size = 0;
         }
-        // Older pages clear the song without reporting a result; hide the card then.
-        activity.runOnUiThread(() -> {
-            if (stage == STAGE_CONFIRM || stage == STAGE_UPLOADING) hideCard();
-        });
+        activity.runOnUiThread(() -> { if (screen != null) screen.onShareCleared(); });
     }
 
-    private void showStage(int next, String songName, String message) {
-        ensureCard();
-        stage = next;
-        cardName = songName;
-        card.setVisibility(View.VISIBLE);
-        boolean confirming = next == STAGE_CONFIRM;
-        boolean uploading = next == STAGE_UPLOADING;
-        cardRights.setVisibility(confirming ? View.VISIBLE : View.GONE);
-        cardRights.setChecked(false);
-        cardProgress.setVisibility(uploading ? View.VISIBLE : View.GONE);
-        cardSecondary.setVisibility(confirming ? View.VISIBLE : View.GONE);
-        cardPrimary.setVisibility(uploading ? View.GONE : View.VISIBLE);
-        cardPrimary.setEnabled(!confirming);
-
-        if (confirming) {
-            cardTitle.setText("Upload to RIVUNE?");
-            cardBody.setText("\u201C" + songName + "\u201D will join the public library. Only upload music you have the right to share.");
-            cardPrimary.setText("Upload");
-        } else if (uploading) {
-            cardTitle.setText("Uploading\u2026");
-            cardBody.setText("\u201C" + songName + "\u201D");
-        } else if (next == STAGE_ADDED) {
-            cardTitle.setText("Added to the library");
-            cardBody.setText(message.isEmpty() ? "\u201C" + songName + "\u201D" : message);
-            cardPrimary.setText("Done");
-        } else {
-            cardTitle.setText("Upload failed");
-            cardBody.setText(message.isEmpty() ? "Couldn\u2019t upload this song." : message);
-            cardPrimary.setText("Close");
+    /** The upload screen's Upload button: the page uploads the pending song with its own session. */
+    void uploadNow() {
+        WebView view = webView;
+        if (view == null) {
+            if (screen != null) screen.showUpload(ShareSongScreen.STAGE_FAILED, "", "Open RIVUNE and share the song again.");
+            return;
         }
-    }
-
-    private void ensureCard() {
-        if (card != null) return;
-        ViewGroup content = activity.findViewById(android.R.id.content);
-        card = LayoutInflater.from(activity).inflate(R.layout.view_shared_song_card, content, false);
-        cardTitle = card.findViewById(R.id.card_title);
-        cardBody = card.findViewById(R.id.card_body);
-        cardRights = card.findViewById(R.id.card_rights);
-        cardProgress = card.findViewById(R.id.card_progress);
-        cardPrimary = card.findViewById(R.id.card_primary);
-        cardSecondary = card.findViewById(R.id.card_secondary);
-        cardRights.setOnCheckedChangeListener((button, checked) -> {
-            if (stage == STAGE_CONFIRM) cardPrimary.setEnabled(checked);
-        });
-        cardPrimary.setOnClickListener(view -> onPrimary());
-        cardSecondary.setOnClickListener(view -> clear());
-        float density = activity.getResources().getDisplayMetrics().density;
-        int margin = Math.round(12 * density);
-        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
-        params.setMargins(margin, 0, margin, margin);
-        content.addView(card, params);
-        card.setVisibility(View.GONE);
-    }
-
-    private void onPrimary() {
-        if (stage == STAGE_CONFIRM) {
-            WebView view = webView;
-            if (view == null) {
-                showStage(STAGE_FAILED, cardName, "Open RIVUNE and share the song again.");
-                return;
-            }
-            showStage(STAGE_UPLOADING, cardName, "");
-            view.evaluateJavascript("window.RivuneUploads&&RivuneUploads.uploadShared()", null);
-        } else {
-            hideCard();
-        }
-    }
-
-    private void hideCard() {
-        stage = STAGE_NONE;
-        if (card != null) card.setVisibility(View.GONE);
+        view.evaluateJavascript("window.RivuneUploads&&RivuneUploads.uploadShared()", null);
     }
 }

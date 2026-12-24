@@ -114,6 +114,7 @@ public class MainActivity extends ComponentActivity {
     private WebView webView;
     private NativePlaybackBridge playbackBridge;
     private SharedSongBridge sharedSongs;
+    private ShareSongScreen shareScreen;
     private View splashView;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private boolean updateCheckRunning;
@@ -156,6 +157,8 @@ public class MainActivity extends ComponentActivity {
         scheduleVersionChecks();
         refreshRemoteConfig();
         sharedSongs = new SharedSongBridge(this);
+        shareScreen = new ShareSongScreen(this, sharedSongs);
+        sharedSongs.setScreen(shareScreen);
         handleAuthIntent(getIntent());
         if (!showSavedMandatoryUpdate()) openRivune();
     }
@@ -1159,6 +1162,10 @@ public class MainActivity extends ComponentActivity {
      * native app may exit only when the actual Home URL is active.
      */
     private void handleSystemBack() {
+        if (shareScreen != null && shareScreen.isOpen()) {
+            shareScreen.close();
+            return;
+        }
         // Splash, offline, startup-error, and update-gate screens are not Home.
         // Never finish the Activity from these states.
         if (webView == null || !TrackMedia.isTrustedPage(webView.getUrl())) {
@@ -1399,7 +1406,7 @@ public class MainActivity extends ComponentActivity {
     }
 
     /** A shared MP3 is cached. If the page is already open, tell it to pick the song up now. */
-    private void notifySharedSong() {
+    void notifySharedSong() {
         if (webView != null) {
             webView.evaluateJavascript("window.dispatchEvent(new Event('rivune:shared-song'))", null);
         }
@@ -1417,30 +1424,17 @@ public class MainActivity extends ComponentActivity {
         }
         boolean isMp3 = "audio/mpeg".equals(type) || "audio/mp3".equals(type)
                 || name.toLowerCase(java.util.Locale.ROOT).endsWith(".mp3");
-        if (isMp3) {
-            Intent send = new Intent(Intent.ACTION_SEND)
-                    .setType("audio/mpeg")
-                    .putExtra(Intent.EXTRA_STREAM, uri)
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            if (sharedSongs != null) sharedSongs.accept(send, this::notifySharedSong);
-            return;
-        }
-        startActivity(new Intent(this, ShareConvertActivity.class)
-                .setAction(Intent.ACTION_SEND)
-                .setType(type == null ? "audio/*" : type)
+        Intent send = new Intent(Intent.ACTION_SEND)
+                .setType(isMp3 ? "audio/mpeg" : (type == null ? "audio/*" : type))
                 .putExtra(Intent.EXTRA_STREAM, uri)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        if (sharedSongs != null) sharedSongs.accept(send, this::notifySharedSong);
     }
 
     /** rivune://auth?code=...: trade the one-time code for a session inside this WebView. */
     private void handleAuthIntent(Intent intent) {
         if (intent == null) return;
         if (handleWidgetIntent(intent)) return;
-        if (ShareConvertActivity.ACTION_CONVERTED.equals(intent.getAction())) {
-            intent.setAction(null); // take each converted song once
-            if (sharedSongs != null) sharedSongs.takeConverted(this::notifySharedSong);
-            return;
-        }
         if (sharedSongs != null && sharedSongs.accept(intent, this::notifySharedSong)) {
             intent.setAction(null); // take each share once, even if the activity is recreated
             return;

@@ -82,14 +82,6 @@
             </intent-filter>
         </activity>
 
-        <!-- Shared songs in other audio formats: check the details, convert to MP3, then upload. -->
-        <activity
-            android:name=".ShareConvertActivity"
-            android:exported="false"
-            android:label="RIVUNE"
-            android:parentActivityName=".MainActivity"
-            android:theme="@style/AppTheme" />
-
         <service
             android:name="com.logicrealm.rivune.PlaybackService"
             android:exported="true"
