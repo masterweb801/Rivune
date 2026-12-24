@@ -139,7 +139,10 @@ public final class ShareConvertActivity extends Activity {
                 cover = foundPicture;
                 if (!foundTitle.isEmpty() && titleField.getText().length() == 0) titleField.setText(foundTitle);
                 if (!foundArtist.isEmpty() && artistField.getText().length() == 0) artistField.setText(foundArtist);
-                if (foundBitmap != null) coverView.setImageBitmap(foundBitmap);
+                if (foundBitmap != null) {
+                    coverView.setImageBitmap(foundBitmap);
+                    coverView.setVisibility(View.VISIBLE);
+                }
             });
         }, "rivune-share-tags").start();
     }
