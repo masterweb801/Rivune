@@ -50,20 +50,16 @@ final class ShareSongScreen {
     private final Handler main = new Handler(Looper.getMainLooper());
 
     private View root;
-    private View convertSection;
-    private View uploadSection;
     private ImageView cover;
+    private TextView coverPlaceholder;
     private TextView fileView;
     private EditText titleField;
     private EditText artistField;
-    private ProgressBar progress;
+    private TextView stageTitle;
     private TextView statusView;
-    private Button convertButton;
-    private TextView uploadTitle;
-    private TextView uploadBody;
+    private ProgressBar progress;
     private CheckBox rights;
-    private ProgressBar uploadProgress;
-    private Button uploadPrimary;
+    private Button primary;
     private Button cancelButton;
 
     private Uri source;
@@ -93,12 +89,10 @@ final class ShareSongScreen {
         titleField.setText("");
         artistField.setText("");
         cover.setVisibility(View.GONE);
+        coverPlaceholder.setVisibility(View.VISIBLE);
         pictureBytes = null;
         loadedAlbum = "";
-        statusView.setText("");
-        progress.setVisibility(View.GONE);
-        convertButton.setEnabled(true);
-        showConvertSection(true);
+        busy = false;
         setStage(STAGE_NONE, "", "");
         root.setVisibility(View.VISIBLE);
         loadMetadata(uri);
@@ -107,7 +101,6 @@ final class ShareSongScreen {
     /** An MP3 is being copied in; no conversion needed. UI thread. */
     void preparing() {
         ensureRoot();
-        showConvertSection(false);
         setStage(STAGE_PREPARING, "", "");
         root.setVisibility(View.VISIBLE);
     }
@@ -115,7 +108,6 @@ final class ShareSongScreen {
     /** Called by the bridge with each upload stage. UI thread. */
     void showUpload(int next, String name, String message) {
         ensureRoot();
-        showConvertSection(false);
         setStage(next, name, message);
         root.setVisibility(View.VISIBLE);
     }
@@ -146,27 +138,22 @@ final class ShareSongScreen {
         if (root != null) return;
         ViewGroup content = host.findViewById(android.R.id.content);
         root = LayoutInflater.from(host).inflate(R.layout.screen_share_song, content, false);
-        convertSection = root.findViewById(R.id.share_convert_section);
-        uploadSection = root.findViewById(R.id.share_upload_section);
         cover = root.findViewById(R.id.share_cover);
+        coverPlaceholder = root.findViewById(R.id.share_cover_placeholder);
         fileView = root.findViewById(R.id.share_file);
         titleField = root.findViewById(R.id.share_title);
         artistField = root.findViewById(R.id.share_artist);
-        progress = root.findViewById(R.id.share_progress);
+        stageTitle = root.findViewById(R.id.share_stage_title);
         statusView = root.findViewById(R.id.share_status);
-        convertButton = root.findViewById(R.id.share_convert);
-        uploadTitle = root.findViewById(R.id.share_upload_title);
-        uploadBody = root.findViewById(R.id.share_upload_body);
+        progress = root.findViewById(R.id.share_progress);
         rights = root.findViewById(R.id.share_rights);
-        uploadProgress = root.findViewById(R.id.share_upload_progress);
-        uploadPrimary = root.findViewById(R.id.share_upload_primary);
+        primary = root.findViewById(R.id.share_primary);
         cancelButton = root.findViewById(R.id.share_cancel);
 
-        convertButton.setOnClickListener(view -> startConvert());
+        primary.setOnClickListener(view -> onPrimaryClick());
         cancelButton.setOnClickListener(view -> close());
-        uploadPrimary.setOnClickListener(view -> onUploadPrimary());
         rights.setOnCheckedChangeListener((button, checked) -> {
-            if (stage == STAGE_CONFIRM) uploadPrimary.setEnabled(checked);
+            if (stage == STAGE_CONFIRM) setPrimary("Upload", checked);
         });
         root.setClickable(true); // keeps touches away from the library underneath
         content.addView(root, new FrameLayout.LayoutParams(
@@ -174,51 +161,73 @@ final class ShareSongScreen {
         root.setVisibility(View.GONE);
     }
 
-    private void showConvertSection(boolean show) {
-        convertSection.setVisibility(show ? View.VISIBLE : View.GONE);
-        uploadSection.setVisibility(show ? View.GONE : View.VISIBLE);
-    }
-
+    /**
+     * One layout for every stage: the same cover, fields, status card and buttons are shown,
+     * and only the text, the progress bar and the enabled controls change.
+     */
     private void setStage(int next, String name, String message) {
         stage = next;
         if (!name.isEmpty()) songName = name;
-        boolean confirming = next == STAGE_CONFIRM;
-        boolean uploading = next == STAGE_UPLOADING;
-        boolean preparing = next == STAGE_PREPARING;
-        rights.setVisibility(confirming ? View.VISIBLE : View.GONE);
+        boolean editable = next == STAGE_NONE && !busy;
+        titleField.setEnabled(editable);
+        artistField.setEnabled(editable);
+        rights.setVisibility(next == STAGE_CONFIRM ? View.VISIBLE : View.GONE);
         rights.setChecked(false);
-        uploadProgress.setVisibility(uploading || preparing ? View.VISIBLE : View.GONE);
-        uploadPrimary.setVisibility(uploading || preparing ? View.GONE : View.VISIBLE);
-        uploadPrimary.setEnabled(!confirming);
-        cancelButton.setVisibility(uploading ? View.GONE : View.VISIBLE);
+        boolean working = next == STAGE_PREPARING || next == STAGE_UPLOADING;
+        progress.setIndeterminate(working);
+        progress.setVisibility(working ? View.VISIBLE : View.GONE);
+        cancelButton.setVisibility(next == STAGE_ADDED || next == STAGE_FAILED ? View.GONE : View.VISIBLE);
+        cancelButton.setEnabled(next != STAGE_UPLOADING);
 
-        if (confirming) {
-            uploadTitle.setText("Upload to RIVUNE?");
-            uploadBody.setText("\u201C" + songName + "\u201D will join the public library. Only upload music you have the right to share.");
-            uploadPrimary.setText("Upload");
-        } else if (uploading) {
-            uploadTitle.setText("Uploading\u2026");
-            uploadBody.setText("\u201C" + songName + "\u201D");
-        } else if (next == STAGE_ADDED) {
-            uploadTitle.setText("Added to the library");
-            uploadBody.setText(message.isEmpty() ? "\u201C" + songName + "\u201D" : message);
-            uploadPrimary.setText("Done");
-        } else if (next == STAGE_FAILED) {
-            uploadTitle.setText("Upload failed");
-            uploadBody.setText(message.isEmpty() ? "Couldn\u2019t upload this song." : message);
-            uploadPrimary.setText("Close");
-        } else if (preparing) {
-            uploadTitle.setText("Preparing\u2026");
-            uploadBody.setText("");
+        switch (next) {
+            case STAGE_PREPARING:
+                stageTitle.setText("Preparing\u2026");
+                statusView.setText("");
+                setPrimary("Preparing\u2026", false);
+                break;
+            case STAGE_CONFIRM:
+                stageTitle.setText("Upload to RIVUNE?");
+                statusView.setText("\u201C" + songName + "\u201D will join the public library. Only upload music you have the right to share.");
+                setPrimary("Upload", false);
+                break;
+            case STAGE_UPLOADING:
+                stageTitle.setText("Uploading\u2026");
+                statusView.setText("\u201C" + songName + "\u201D");
+                setPrimary("Uploading\u2026", false);
+                break;
+            case STAGE_ADDED:
+                stageTitle.setText("Added to the library");
+                statusView.setText(message.isEmpty() ? "\u201C" + songName + "\u201D" : message);
+                setPrimary("Done", true);
+                break;
+            case STAGE_FAILED:
+                stageTitle.setText("Upload failed");
+                statusView.setText(message.isEmpty() ? "Couldn\u2019t upload this song." : message);
+                setPrimary("Close", true);
+                break;
+            default:
+                stageTitle.setText(busy ? "Converting\u2026" : "Ready to convert");
+                statusView.setText(busy ? "Converting\u2026"
+                        : "Check the title and artist, then convert. Songs are converted to MP3 on your phone.");
+                progress.setProgress(0);
+                setPrimary(busy ? "Converting\u2026" : "Convert and upload", !busy && source != null);
+                break;
         }
     }
 
-    private void onUploadPrimary() {
-        if (stage == STAGE_CONFIRM) {
+    private void setPrimary(String text, boolean enabled) {
+        primary.setText(text);
+        primary.setEnabled(enabled);
+    }
+
+    private void onPrimaryClick() {
+        if (stage == STAGE_NONE) {
+            startConvert();
+        } else if (stage == STAGE_CONFIRM) {
             if (!rights.isChecked()) return;
             setStage(STAGE_UPLOADING, songName, "");
             bridge.uploadNow();
-        } else {
+        } else if (stage == STAGE_ADDED || stage == STAGE_FAILED) {
             hide();
         }
     }
@@ -233,21 +242,12 @@ final class ShareSongScreen {
         String artist = artistField.getText().toString().trim();
         busy = true;
         cancelled = false;
-        convertButton.setEnabled(false);
-        titleField.setEnabled(false);
-        artistField.setEnabled(false);
-        progress.setVisibility(View.VISIBLE);
+        setStage(STAGE_NONE, "", "");
+        progress.setIndeterminate(false);
         progress.setProgress(0);
-        statusView.setText("Converting\u2026");
+        progress.setVisibility(View.VISIBLE);
         Uri input = source;
         new Thread(() -> convert(input, title, artist), "rivune-share-convert").start();
-    }
-
-    private void resetConvertControls() {
-        convertButton.setEnabled(source != null);
-        titleField.setEnabled(true);
-        artistField.setEnabled(true);
-        progress.setVisibility(View.GONE);
     }
 
     /** Background thread: decode, encode, and write the MP3 with its tags. */
@@ -275,11 +275,12 @@ final class ShareSongScreen {
             String message = error.getMessage() == null ? "Couldn\u2019t convert this song." : error.getMessage();
             main.post(() -> {
                 busy = false;
-                resetConvertControls();
                 if (wasCancelled) {
                     hide();
                     return;
                 }
+                setStage(STAGE_NONE, "", "");
+                stageTitle.setText("Couldn\u2019t convert");
                 statusView.setText(message);
                 Toast.makeText(host, message, Toast.LENGTH_LONG).show();
             });
@@ -289,7 +290,7 @@ final class ShareSongScreen {
     /** UI thread: the MP3 is ready; hand it to the page, which asks for the rights step. */
     private void finishConvert(File target, String outputName) {
         busy = false;
-        resetConvertControls();
+        setStage(STAGE_NONE, "", "");
         statusView.setText("Converted.");
         bridge.useFile(target, outputName, host::notifySharedSong);
     }
@@ -331,6 +332,7 @@ final class ShareSongScreen {
                 if (foundBitmap != null) {
                     cover.setImageBitmap(foundBitmap);
                     cover.setVisibility(View.VISIBLE);
+                    coverPlaceholder.setVisibility(View.GONE);
                 }
             });
         }, "rivune-share-tags").start();
