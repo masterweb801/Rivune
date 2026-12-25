@@ -31,7 +31,11 @@ import androidx.media3.common.Player;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.session.DefaultMediaNotificationProvider;
 import androidx.media3.session.MediaSession;
-import androidx.media3.session.MediaSessionService;
+import androidx.media3.session.LibraryResult;
+import androidx.media3.session.MediaLibraryService;
+import androidx.media3.session.MediaLibrarySession;
+import androidx.media3.common.MediaMetadata;
+import com.google.common.collect.ImmutableList;
 import androidx.media3.session.SessionCommand;
 import androidx.media3.session.SessionCommands;
 import androidx.media3.session.SessionResult;
@@ -39,7 +43,7 @@ import androidx.media3.session.SessionResult;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 
-public final class PlaybackService extends MediaSessionService {
+public final class PlaybackService extends MediaLibraryService {
     private static final String PLAYBACK_CHANNEL_ID = "rivune_media_playback_v3";
 
     private static volatile String webUserAgent;
@@ -119,7 +123,7 @@ public final class PlaybackService extends MediaSessionService {
     }
 
     private ExoPlayer player;
-    private MediaSession mediaSession;
+    private MediaLibrarySession mediaSession;
     private ShuffleCoordinator shuffle;
     private SleepTimer sleepTimer;
     private RivuneWidgetUpdater widgetUpdater;
@@ -220,11 +224,10 @@ public final class PlaybackService extends MediaSessionService {
         DataSourceBitmapLoader bitmapLoader = new DataSourceBitmapLoader.Builder(this)
                 .setDataSourceFactory(dataSourceFactory)
                 .build();
-        mediaSession = new MediaSession.Builder(this, player)
+        mediaSession = new MediaLibrarySession.Builder(this, player, new BridgeSessionCallback())
                 .setId("rivune-playback")
                 .setSessionActivity(sessionActivity)
                 .setBitmapLoader(bitmapLoader)
-                .setCallback(new BridgeSessionCallback())
                 .build();
 
         // Keeps the home-screen widget in step with what is playing.
@@ -233,7 +236,7 @@ public final class PlaybackService extends MediaSessionService {
     }
 
     @Override
-    public MediaSession onGetSession(MediaSession.ControllerInfo controllerInfo) {
+    public MediaLibrarySession onGetSession(MediaSession.ControllerInfo controllerInfo) {
         return mediaSession;
     }
 
@@ -242,7 +245,37 @@ public final class PlaybackService extends MediaSessionService {
      * ordinary session commands. They are delivered in order with the bridge's
      * other player commands, so "set queue, then start shuffle" cannot race.
      */
-    private final class BridgeSessionCallback implements MediaSession.Callback {
+    private final class BridgeSessionCallback implements MediaLibrarySession.Callback {
+        private static final String ROOT_ID = "rivune-root";
+
+        /** Voice assistants and media browsers start here. The library has no browse tree yet. */
+        @Override
+        public ListenableFuture<LibraryResult<MediaItem>> onGetLibraryRoot(
+                MediaLibrarySession session,
+                MediaSession.ControllerInfo browser,
+                MediaLibraryService.LibraryParams params) {
+            MediaItem root = new MediaItem.Builder()
+                    .setMediaId(ROOT_ID)
+                    .setMediaMetadata(new MediaMetadata.Builder()
+                            .setTitle("RIVUNE")
+                            .setIsBrowsable(true)
+                            .setIsPlayable(false)
+                            .build())
+                    .build();
+            return Futures.immediateFuture(LibraryResult.ofItem(root, params));
+        }
+
+        @Override
+        public ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> onGetChildren(
+                MediaLibrarySession session,
+                MediaSession.ControllerInfo browser,
+                String parentId,
+                int page,
+                int pageSize,
+                MediaLibraryService.LibraryParams params) {
+            return Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.of(), params));
+        }
+
         @Override
         public MediaSession.ConnectionResult onConnect(
                 MediaSession session, MediaSession.ControllerInfo controller) {
