@@ -85,6 +85,13 @@ final class SharedSongBridge {
         return type.equals("audio/mpeg") || type.equals("audio/mp3");
     }
 
+    /** The pending MP3 file, or null when none is waiting. */
+    File currentFile() {
+        synchronized (lock) {
+            return file;
+        }
+    }
+
     void setScreen(ShareSongScreen screen) {
         this.screen = screen;
     }
@@ -189,6 +196,8 @@ final class SharedSongBridge {
             name = displayName;
             size = copied;
         }
+        final String shownName = displayName.isEmpty() ? "" : displayName;
+        activity.runOnUiThread(() -> { if (screen != null) screen.suggestTitle(shownName); });
         if (onReady != null) activity.runOnUiThread(onReady);
     }
 

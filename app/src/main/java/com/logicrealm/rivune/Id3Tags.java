@@ -69,4 +69,42 @@ final class Id3Tags {
     private static boolean isPng(byte[] data) {
         return data.length > 4 && (data[0] & 0xff) == 0x89 && data[1] == 'P' && data[2] == 'N' && data[3] == 'G';
     }
+
+    /** Replaces the ID3v2 tag at the start of an MP3 file with newTag and keeps the audio after it. */
+    static void replaceTag(java.io.File file, byte[] newTag) throws java.io.IOException {
+        java.io.File temp = new java.io.File(file.getParentFile(), file.getName() + ".tmp");
+        long skip = 0;
+        try (java.io.FileInputStream in = new java.io.FileInputStream(file)) {
+            byte[] head = new byte[10];
+            if (readFully(in, head) == 10 && head[0] == 'I' && head[1] == 'D' && head[2] == '3') {
+                long size = ((head[6] & 0x7f) << 21) | ((head[7] & 0x7f) << 14) | ((head[8] & 0x7f) << 7) | (head[9] & 0x7f);
+                skip = 10 + size;
+                if ((head[5] & 0x10) != 0) skip += 10; // footer present
+            }
+        }
+        try (java.io.FileInputStream in = new java.io.FileInputStream(file);
+             java.io.OutputStream out = new java.io.FileOutputStream(temp)) {
+            out.write(newTag, 0, newTag.length);
+            long remaining = skip;
+            while (remaining > 0) {
+                long n = in.skip(remaining);
+                if (n <= 0) break;
+                remaining -= n;
+            }
+            byte[] buffer = new byte[64 * 1024];
+            int read;
+            while ((read = in.read(buffer)) != -1) out.write(buffer, 0, read);
+        }
+        if (!file.delete() || !temp.renameTo(file)) {
+            temp.delete();
+            throw new java.io.IOException("Could not save the song.");
+        }
+    }
+
+    private static int readFully(java.io.InputStream in, byte[] into) throws java.io.IOException {
+        int total = 0;
+        int n;
+        while (total < into.length && (n = in.read(into, total, into.length - total)) != -1) total += n;
+        return total;
+    }
 }
