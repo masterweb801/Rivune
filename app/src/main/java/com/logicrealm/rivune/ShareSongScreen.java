@@ -44,6 +44,7 @@ final class ShareSongScreen {
 
     static final long MAX_SECONDS = 7L * 60L;
     private static final int COLOR_TEXT = 0xFFFFFFFF;
+    private static final int COLOR_MUTED = 0xFFC8C8D4;
     private static final int COLOR_SUCCESS = 0xFF34D399;
     private static final int COLOR_ERROR = 0xFFF87171;
     private static final long MAX_BYTES = SharedSongBridge.MAX_BYTES;
@@ -209,14 +210,15 @@ final class ShareSongScreen {
         artistField.setEnabled(editable);
         rights.setVisibility(next == STAGE_CONFIRM ? View.VISIBLE : View.GONE);
         rights.setChecked(false);
-        stageTitle.setTextColor(next == STAGE_ADDED ? COLOR_SUCCESS
-                : next == STAGE_FAILED ? COLOR_ERROR : COLOR_TEXT);
         boolean working = next == STAGE_PREPARING || next == STAGE_UPLOADING;
         progress.setIndeterminate(working);
         progress.setVisibility(working ? View.VISIBLE : View.GONE);
         cancelButton.setVisibility(next == STAGE_ADDED || next == STAGE_FAILED ? View.GONE : View.VISIBLE);
         cancelButton.setEnabled(next != STAGE_UPLOADING);
 
+        // Success is green and errors are red; every other stage uses the normal text colours.
+        stageTitle.setTextColor(COLOR_TEXT);
+        statusView.setTextColor(COLOR_MUTED);
         switch (next) {
             case STAGE_PREPARING:
                 stageTitle.setText("Preparing\u2026");
@@ -235,11 +237,13 @@ final class ShareSongScreen {
                 break;
             case STAGE_ADDED:
                 stageTitle.setText("Added to the library");
+                stageTitle.setTextColor(COLOR_SUCCESS);
                 statusView.setText(message.isEmpty() ? "\u201C" + songName + "\u201D" : message);
                 setPrimary("Done", true);
                 break;
             case STAGE_FAILED:
                 stageTitle.setText("Upload failed");
+                stageTitle.setTextColor(COLOR_ERROR);
                 statusView.setText(message.isEmpty() ? "Couldn\u2019t upload this song." : message);
                 setPrimary("Close", true);
                 break;
