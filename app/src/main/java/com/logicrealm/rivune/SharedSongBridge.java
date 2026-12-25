@@ -85,6 +85,13 @@ final class SharedSongBridge {
         return type.equals("audio/mpeg") || type.equals("audio/mp3");
     }
 
+    /** Re-reads the pending file's size after its tags were rewritten. */
+    void refreshSize() {
+        synchronized (lock) {
+            if (file != null) size = file.length();
+        }
+    }
+
     /** The pending MP3 file, or null when none is waiting. */
     File currentFile() {
         synchronized (lock) {

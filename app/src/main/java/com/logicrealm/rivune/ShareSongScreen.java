@@ -43,6 +43,9 @@ final class ShareSongScreen {
     static final int STAGE_FAILED = 5;
 
     static final long MAX_SECONDS = 7L * 60L;
+    private static final int COLOR_TEXT = 0xFFFFFFFF;
+    private static final int COLOR_SUCCESS = 0xFF34D399;
+    private static final int COLOR_ERROR = 0xFFF87171;
     private static final long MAX_BYTES = SharedSongBridge.MAX_BYTES;
 
     private final MainActivity host;
@@ -206,6 +209,8 @@ final class ShareSongScreen {
         artistField.setEnabled(editable);
         rights.setVisibility(next == STAGE_CONFIRM ? View.VISIBLE : View.GONE);
         rights.setChecked(false);
+        stageTitle.setTextColor(next == STAGE_ADDED ? COLOR_SUCCESS
+                : next == STAGE_FAILED ? COLOR_ERROR : COLOR_TEXT);
         boolean working = next == STAGE_PREPARING || next == STAGE_UPLOADING;
         progress.setIndeterminate(working);
         progress.setVisibility(working ? View.VISIBLE : View.GONE);
@@ -280,7 +285,7 @@ final class ShareSongScreen {
             String failure = null;
             try {
                 Id3Tags.replaceTag(target, Id3Tags.build(title, artist, album, picture));
-            } catch (IOException | RuntimeException error) {
+            } catch (Exception error) {
                 failure = "Couldn\u2019t save the title and artist. Try again.";
             }
             final String result = failure;
@@ -290,6 +295,7 @@ final class ShareSongScreen {
                     showUpload(STAGE_FAILED, songName, result);
                     return;
                 }
+                bridge.refreshSize();
                 fileTitle = title;
                 fileArtist = artist;
                 bridge.uploadNow();
@@ -346,6 +352,7 @@ final class ShareSongScreen {
                 }
                 setStage(STAGE_NONE, "", "");
                 stageTitle.setText("Couldn\u2019t convert");
+                stageTitle.setTextColor(COLOR_ERROR);
                 statusView.setText(message);
                 Toast.makeText(host, message, Toast.LENGTH_LONG).show();
             });
