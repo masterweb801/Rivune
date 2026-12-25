@@ -27,6 +27,7 @@ import java.util.Map;
 
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.MediaItem;
+import androidx.media3.common.Player;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.session.DefaultMediaNotificationProvider;
 import androidx.media3.session.MediaSession;
@@ -198,6 +199,13 @@ public final class PlaybackService extends MediaSessionService {
 
         shuffle = new ShuffleCoordinator(player);
         player.addListener(shuffle);
+        // Diagnostic for voice control: records every play/pause change and why it happened.
+        player.addListener(new Player.Listener() {
+            @Override
+            public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
+                Log.i("RivuneVoice", "playWhenReady=" + playWhenReady + " reason=" + reason);
+            }
+        });
         sleepTimer = new SleepTimer(player);
         player.addListener(sleepTimer);
 
@@ -238,6 +246,7 @@ public final class PlaybackService extends MediaSessionService {
         @Override
         public MediaSession.ConnectionResult onConnect(
                 MediaSession session, MediaSession.ControllerInfo controller) {
+            Log.i("RivuneVoice", "connect package=" + controller.getPackageName() + " trusted=" + controller.isTrusted());
             // The service is exported for the system media UI; refuse other third-party apps.
             if (!getPackageName().equals(controller.getPackageName())
                     && !controller.isTrusted()
