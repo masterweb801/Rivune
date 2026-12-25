@@ -33,7 +33,7 @@ import androidx.media3.session.DefaultMediaNotificationProvider;
 import androidx.media3.session.MediaSession;
 import androidx.media3.session.LibraryResult;
 import androidx.media3.session.MediaLibraryService;
-import androidx.media3.session.MediaLibrarySession;
+import androidx.media3.session.MediaLibraryService.MediaLibrarySession;
 import androidx.media3.common.MediaMetadata;
 import com.google.common.collect.ImmutableList;
 import androidx.media3.session.SessionCommand;
