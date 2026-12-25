@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 
 import androidx.media3.common.AudioAttributes;
+import androidx.media3.common.MediaItem;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.session.DefaultMediaNotificationProvider;
 import androidx.media3.session.MediaSession;
@@ -284,6 +285,33 @@ public final class PlaybackService extends MediaSessionService {
             return Futures.immediateFuture(
                     new SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED));
         }
+    }
+
+    /**
+     * A system assistant's "play <song>" arrives as a search request on the session. The app
+     * searches the library in its page and plays the first match; the player is not changed here.
+     */
+    @Override
+    public ListenableFuture<MediaSession.MediaItemsWithStartPosition> onSetMediaItems(
+            MediaSession session,
+            MediaSession.ControllerInfo controller,
+            List<MediaItem> mediaItems,
+            int startIndex,
+            long startPositionMs) {
+        if (!getPackageName().equals(controller.getPackageName()) && !mediaItems.isEmpty()) {
+            String query = mediaItems.get(0).requestMetadata.searchQuery;
+            if (query != null && !query.trim().isEmpty()) {
+                Intent open = new Intent(PlaybackService.this, MainActivity.class)
+                        .setAction(MainActivity.ACTION_VOICE_SEARCH)
+                        .putExtra(MainActivity.EXTRA_QUERY, query.trim())
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(open);
+                return Futures.immediateFailedFuture(
+                        new UnsupportedOperationException("RIVUNE is searching for \u201C" + query.trim() + "\u201D."));
+            }
+        }
+        return Futures.immediateFuture(
+                new MediaSession.MediaItemsWithStartPosition(mediaItems, startIndex, startPositionMs));
     }
 
     /**

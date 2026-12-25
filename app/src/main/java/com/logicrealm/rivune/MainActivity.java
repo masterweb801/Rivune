@@ -115,6 +115,10 @@ public class MainActivity extends ComponentActivity {
     private NativePlaybackBridge playbackBridge;
     private SharedSongBridge sharedSongs;
     private ShareSongScreen shareScreen;
+    static final String ACTION_VOICE_SEARCH = "com.logicrealm.rivune.action.VOICE_SEARCH";
+    static final String EXTRA_QUERY = "query";
+    private String pendingVoiceQuery;
+    private boolean pageLoaded;
     private View splashView;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private boolean updateCheckRunning;
@@ -160,6 +164,7 @@ public class MainActivity extends ComponentActivity {
         shareScreen = new ShareSongScreen(this, sharedSongs);
         sharedSongs.setScreen(shareScreen);
         handleAuthIntent(getIntent());
+        handleVoiceSearch(getIntent());
         if (!showSavedMandatoryUpdate()) openRivune();
     }
 
@@ -930,6 +935,8 @@ public class MainActivity extends ComponentActivity {
                 @Override
                 public void onPageFinished(WebView view, String url) {
                     if (playbackBridge != null) playbackBridge.onPageFinished(url);
+                    pageLoaded = true;
+                    runPendingVoiceSearch();
                     if (isTrustedUrl(url)) {
                         splashPageLoaded = true;
                         NotificationSetup.onAppReady(MainActivity.this);
@@ -1294,6 +1301,7 @@ public class MainActivity extends ComponentActivity {
         super.onNewIntent(intent);
         setIntent(intent);
         handleAuthIntent(intent);
+        handleVoiceSearch(intent);
     }
 
     @Override
@@ -1434,6 +1442,23 @@ public class MainActivity extends ComponentActivity {
     }
 
     /** rivune://auth?code=...: trade the one-time code for a session inside this WebView. */
+    /** A system assistant asked for a song: remember the query and play it once the page is ready. */
+    private void handleVoiceSearch(Intent intent) {
+        if (intent == null || !ACTION_VOICE_SEARCH.equals(intent.getAction())) return;
+        String query = intent.getStringExtra(EXTRA_QUERY);
+        if (query == null || query.trim().isEmpty()) return;
+        pendingVoiceQuery = query.trim();
+        runPendingVoiceSearch();
+    }
+
+    private void runPendingVoiceSearch() {
+        if (pendingVoiceQuery == null || !pageLoaded || webView == null) return;
+        String query = pendingVoiceQuery;
+        pendingVoiceQuery = null;
+        webView.evaluateJavascript("window.RivuneApp&&RivuneApp.playFromSearch&&RivuneApp.playFromSearch("
+                + org.json.JSONObject.quote(query) + ")", null);
+    }
+
     private void handleAuthIntent(Intent intent) {
         if (intent == null) return;
         if (handleWidgetIntent(intent)) return;
