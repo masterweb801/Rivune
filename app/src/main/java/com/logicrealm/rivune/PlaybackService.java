@@ -249,6 +249,17 @@ public final class PlaybackService extends MediaLibraryService {
         private static final String ROOT_ID = "rivune-root";
 
         /** Voice assistants and media browsers start here. The library has no browse tree yet. */
+        /** Logs every player command a controller sends, then applies the default handling. */
+        @Override
+        public int onPlayerCommandRequest(
+                MediaSession session,
+                MediaSession.ControllerInfo controller,
+                int playerCommand) {
+            Log.i("RivuneVoice", "command=" + playerCommand + " from=" + controller.getPackageName()
+                    + " player=" + System.identityHashCode(player));
+            return MediaLibrarySession.Callback.super.onPlayerCommandRequest(session, controller, playerCommand);
+        }
+
         @Override
         public ListenableFuture<LibraryResult<MediaItem>> onGetLibraryRoot(
                 MediaLibrarySession session,
@@ -279,7 +290,8 @@ public final class PlaybackService extends MediaLibraryService {
         @Override
         public MediaSession.ConnectionResult onConnect(
                 MediaSession session, MediaSession.ControllerInfo controller) {
-            Log.i("RivuneVoice", "connect package=" + controller.getPackageName() + " trusted=" + controller.isTrusted());
+            Log.i("RivuneVoice", "connect package=" + controller.getPackageName() + " trusted=" + controller.isTrusted()
+                    + " player=" + System.identityHashCode(player));
             // The service is exported for the system media UI; refuse other third-party apps.
             if (!getPackageName().equals(controller.getPackageName())
                     && !controller.isTrusted()
