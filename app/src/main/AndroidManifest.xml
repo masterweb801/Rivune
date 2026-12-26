@@ -56,6 +56,11 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="rivune" android:host="auth" />
             </intent-filter>
+            <!-- "Play <song> on RIVUNE" from Google Assistant and Gemini: the standard media search intent. -->
+            <intent-filter>
+                <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
             <!-- Share an MP3 from another app to RIVUNE: it appears in the share sheet and uploads
                  to the listener's account after they confirm (see SharedSongBridge). -->
             <intent-filter>

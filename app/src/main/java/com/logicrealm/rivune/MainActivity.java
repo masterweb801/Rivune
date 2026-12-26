@@ -117,6 +117,7 @@ public class MainActivity extends ComponentActivity {
     private ShareSongScreen shareScreen;
     static final String ACTION_VOICE_SEARCH = "com.logicrealm.rivune.action.VOICE_SEARCH";
     static final String EXTRA_QUERY = "query";
+    static final String ACTION_MEDIA_PLAY_FROM_SEARCH = "android.media.action.MEDIA_PLAY_FROM_SEARCH";
     private String pendingVoiceQuery;
     private boolean pageLoaded;
     private View splashView;
@@ -1444,8 +1445,11 @@ public class MainActivity extends ComponentActivity {
     /** rivune://auth?code=...: trade the one-time code for a session inside this WebView. */
     /** A system assistant asked for a song: remember the query and play it once the page is ready. */
     private void handleVoiceSearch(Intent intent) {
-        if (intent == null || !ACTION_VOICE_SEARCH.equals(intent.getAction())) return;
+        if (intent == null) return;
+        String action = intent.getAction();
+        if (!ACTION_VOICE_SEARCH.equals(action) && !ACTION_MEDIA_PLAY_FROM_SEARCH.equals(action)) return;
         String query = intent.getStringExtra(EXTRA_QUERY);
+        if (query == null || query.trim().isEmpty()) query = intent.getStringExtra("android.intent.extra.title");
         if (query == null || query.trim().isEmpty()) return;
         pendingVoiceQuery = query.trim();
         runPendingVoiceSearch();
