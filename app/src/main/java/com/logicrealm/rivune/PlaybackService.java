@@ -206,13 +206,6 @@ public final class PlaybackService extends MediaLibraryService {
 
         shuffle = new ShuffleCoordinator(player);
         player.addListener(shuffle);
-        // Diagnostic for voice control: records every play/pause change and why it happened.
-        player.addListener(new Player.Listener() {
-            @Override
-            public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
-                Log.i("RivuneVoice", "playWhenReady=" + playWhenReady + " reason=" + reason);
-            }
-        });
         sleepTimer = new SleepTimer(player);
         player.addListener(sleepTimer);
 
@@ -254,17 +247,6 @@ public final class PlaybackService extends MediaLibraryService {
         private static final String ROOT_ID = "rivune-root";
 
         /** Voice assistants and media browsers start here. The library has no browse tree yet. */
-        /** Logs every player command a controller sends, then applies the default handling. */
-        @Override
-        public int onPlayerCommandRequest(
-                MediaSession session,
-                MediaSession.ControllerInfo controller,
-                int playerCommand) {
-            Log.i("RivuneVoice", "command=" + playerCommand + " from=" + controller.getPackageName()
-                    + " player=" + System.identityHashCode(player));
-            return MediaLibrarySession.Callback.super.onPlayerCommandRequest(session, controller, playerCommand);
-        }
-
         @Override
         public ListenableFuture<LibraryResult<MediaItem>> onGetLibraryRoot(
                 MediaLibrarySession session,
@@ -295,8 +277,6 @@ public final class PlaybackService extends MediaLibraryService {
         @Override
         public MediaSession.ConnectionResult onConnect(
                 MediaSession session, MediaSession.ControllerInfo controller) {
-            Log.i("RivuneVoice", "connect package=" + controller.getPackageName() + " trusted=" + controller.isTrusted()
-                    + " player=" + System.identityHashCode(player));
             // The service is exported for the system media UI; refuse other third-party apps.
             // The Google app runs Gemini and "Ok Google" voice commands. It is preinstalled and
             // signed by Google, so the package name is enough to recognise it here.
