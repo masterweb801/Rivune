@@ -56,6 +56,11 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="rivune" android:host="auth" />
             </intent-filter>
+            <!-- "Play <song> on RIVUNE" from Google Assistant and Gemini: the standard media search intent. -->
+            <intent-filter>
+                <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
             <!-- Share an MP3 from another app to RIVUNE: it appears in the share sheet and uploads
                  to the listener's account after they confirm (see SharedSongBridge). -->
             <intent-filter>
@@ -63,6 +68,14 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="audio/mpeg" />
                 <data android:mimeType="audio/mp3" />
+                <data android:mimeType="audio/mp4" />
+                <data android:mimeType="audio/x-m4a" />
+                <data android:mimeType="audio/aac" />
+                <data android:mimeType="audio/wav" />
+                <data android:mimeType="audio/x-wav" />
+                <data android:mimeType="audio/ogg" />
+                <data android:mimeType="audio/flac" />
+                <data android:mimeType="audio/x-flac" />
             </intent-filter>
             <!-- Shared playlist links: https://rivune.page.gd/?pl=<token>
                  Verified through https://rivune.page.gd/.well-known/assetlinks.json -->
@@ -80,6 +93,12 @@
             android:foregroundServiceType="mediaPlayback">
             <intent-filter>
                 <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaLibraryService" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
         </service>
 

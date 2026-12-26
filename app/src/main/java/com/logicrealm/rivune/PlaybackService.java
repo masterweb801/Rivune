@@ -26,10 +26,16 @@ import java.util.List;
 import java.util.Map;
 
 import androidx.media3.common.AudioAttributes;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.Player;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.session.DefaultMediaNotificationProvider;
 import androidx.media3.session.MediaSession;
-import androidx.media3.session.MediaSessionService;
+import androidx.media3.session.LibraryResult;
+import androidx.media3.session.MediaLibraryService;
+import androidx.media3.session.MediaLibraryService.MediaLibrarySession;
+import androidx.media3.common.MediaMetadata;
+import com.google.common.collect.ImmutableList;
 import androidx.media3.session.SessionCommand;
 import androidx.media3.session.SessionCommands;
 import androidx.media3.session.SessionResult;
@@ -37,7 +43,7 @@ import androidx.media3.session.SessionResult;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 
-public final class PlaybackService extends MediaSessionService {
+public final class PlaybackService extends MediaLibraryService {
     private static final String PLAYBACK_CHANNEL_ID = "rivune_media_playback_v3";
 
     private static volatile String webUserAgent;
@@ -117,7 +123,7 @@ public final class PlaybackService extends MediaSessionService {
     }
 
     private ExoPlayer player;
-    private MediaSession mediaSession;
+    private MediaLibrarySession mediaSession;
     private ShuffleCoordinator shuffle;
     private SleepTimer sleepTimer;
     private RivuneWidgetUpdater widgetUpdater;
@@ -177,7 +183,10 @@ public final class PlaybackService extends MediaSessionService {
         ResolvingDataSource.Factory cookieFactory = new ResolvingDataSource.Factory(
                 checkedFactory,
                 (DataSpec dataSpec) -> {
-                    String cookie = webCookie;
+                    // Read the browser's cookie for each request, so the stream gets the same
+                    // session as the page. The cached copy is only a fallback.
+                    String cookie = android.webkit.CookieManager.getInstance().getCookie(TrackMedia.BASE_URL);
+                    if (cookie == null || cookie.trim().isEmpty()) cookie = webCookie;
                     String host = dataSpec.uri.getHost();
                     if (cookie == null || cookie.trim().isEmpty()
                             || !TrackMedia.TRUSTED_HOST.equalsIgnoreCase(host)) {
@@ -211,11 +220,10 @@ public final class PlaybackService extends MediaSessionService {
         DataSourceBitmapLoader bitmapLoader = new DataSourceBitmapLoader.Builder(this)
                 .setDataSourceFactory(dataSourceFactory)
                 .build();
-        mediaSession = new MediaSession.Builder(this, player)
+        mediaSession = new MediaLibrarySession.Builder(this, player, new BridgeSessionCallback())
                 .setId("rivune-playback")
                 .setSessionActivity(sessionActivity)
                 .setBitmapLoader(bitmapLoader)
-                .setCallback(new BridgeSessionCallback())
                 .build();
 
         // Keeps the home-screen widget in step with what is playing.
@@ -224,7 +232,7 @@ public final class PlaybackService extends MediaSessionService {
     }
 
     @Override
-    public MediaSession onGetSession(MediaSession.ControllerInfo controllerInfo) {
+    public MediaLibrarySession onGetSession(MediaSession.ControllerInfo controllerInfo) {
         return mediaSession;
     }
 
@@ -233,13 +241,49 @@ public final class PlaybackService extends MediaSessionService {
      * ordinary session commands. They are delivered in order with the bridge's
      * other player commands, so "set queue, then start shuffle" cannot race.
      */
-    private final class BridgeSessionCallback implements MediaSession.Callback {
+    private static final String GOOGLE_ASSISTANT_PACKAGE = "com.google.android.googlequicksearchbox";
+
+    private final class BridgeSessionCallback implements MediaLibrarySession.Callback {
+        private static final String ROOT_ID = "rivune-root";
+
+        /** Voice assistants and media browsers start here. The library has no browse tree yet. */
+        @Override
+        public ListenableFuture<LibraryResult<MediaItem>> onGetLibraryRoot(
+                MediaLibrarySession session,
+                MediaSession.ControllerInfo browser,
+                MediaLibraryService.LibraryParams params) {
+            MediaItem root = new MediaItem.Builder()
+                    .setMediaId(ROOT_ID)
+                    .setMediaMetadata(new MediaMetadata.Builder()
+                            .setTitle("RIVUNE")
+                            .setIsBrowsable(true)
+                            .setIsPlayable(false)
+                            .build())
+                    .build();
+            return Futures.immediateFuture(LibraryResult.ofItem(root, params));
+        }
+
+        @Override
+        public ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> onGetChildren(
+                MediaLibrarySession session,
+                MediaSession.ControllerInfo browser,
+                String parentId,
+                int page,
+                int pageSize,
+                MediaLibraryService.LibraryParams params) {
+            return Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.of(), params));
+        }
+
         @Override
         public MediaSession.ConnectionResult onConnect(
                 MediaSession session, MediaSession.ControllerInfo controller) {
             // The service is exported for the system media UI; refuse other third-party apps.
+            // The Google app runs Gemini and "Ok Google" voice commands. It is preinstalled and
+            // signed by Google, so the package name is enough to recognise it here.
+            boolean googleAssistant = GOOGLE_ASSISTANT_PACKAGE.equals(controller.getPackageName());
             if (!getPackageName().equals(controller.getPackageName())
                     && !controller.isTrusted()
+                    && !googleAssistant
                     && !session.isMediaNotificationController(controller)) {
                 return MediaSession.ConnectionResult.reject();
             }
@@ -283,6 +327,33 @@ public final class PlaybackService extends MediaSessionService {
             }
             return Futures.immediateFuture(
                     new SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED));
+        }
+
+        /**
+         * A system assistant's "play <song>" arrives as a search request on the session. The app
+         * searches the library in its page and plays the first match; the player is not changed here.
+         */
+        @Override
+        public ListenableFuture<MediaSession.MediaItemsWithStartPosition> onSetMediaItems(
+                MediaSession session,
+                MediaSession.ControllerInfo controller,
+                List<MediaItem> mediaItems,
+                int startIndex,
+                long startPositionMs) {
+            if (!getPackageName().equals(controller.getPackageName()) && !mediaItems.isEmpty()) {
+                String query = mediaItems.get(0).requestMetadata.searchQuery;
+                if (query != null && !query.trim().isEmpty()) {
+                    Intent open = new Intent(PlaybackService.this, MainActivity.class)
+                            .setAction(MainActivity.ACTION_VOICE_SEARCH)
+                            .putExtra(MainActivity.EXTRA_QUERY, query.trim())
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(open);
+                    return Futures.immediateFailedFuture(
+                            new UnsupportedOperationException("RIVUNE is searching for \u201C" + query.trim() + "\u201D."));
+                }
+            }
+            return Futures.immediateFuture(
+                    new MediaSession.MediaItemsWithStartPosition(mediaItems, startIndex, startPositionMs));
         }
     }
 

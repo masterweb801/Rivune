@@ -1,7 +1,6 @@
 package com.logicrealm.rivune;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.ContentResolver;
 import android.content.Intent;
 import android.database.Cursor;
@@ -9,6 +8,15 @@ import android.net.Uri;
 import android.os.Build;
 import android.provider.OpenableColumns;
 import android.util.Base64;
+import android.view.Gravity;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.FrameLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import android.widget.Toast;
@@ -42,6 +50,8 @@ final class SharedSongBridge {
     private long size;
     private WebView webView;
 
+    private ShareSongScreen screen;   // UI thread only
+
     SharedSongBridge(Activity activity) {
         this.activity = activity;
         this.dir = new File(activity.getCacheDir(), "shared-song");
@@ -61,8 +71,80 @@ final class SharedSongBridge {
         Uri uri = streamExtra(intent);
         if (uri == null) return false;
         String type = intent.getType() == null ? "" : intent.getType().toLowerCase(Locale.ROOT);
+        if (type.startsWith("audio/") && !isMp3Type(type)) {
+            // Other audio formats are converted to MP3 on the phone first, on the upload screen.
+            activity.runOnUiThread(() -> { if (screen != null) screen.open(uri); });
+            return true;
+        }
+        activity.runOnUiThread(() -> { if (screen != null) screen.preparing(); });
         new Thread(() -> copyIn(uri, type, onReady), "rivune-share-copy").start();
         return true;
+    }
+
+    private static boolean isMp3Type(String type) {
+        return type.equals("audio/mpeg") || type.equals("audio/mp3");
+    }
+
+    /** Re-reads the pending file's size after its tags were rewritten. */
+    void refreshSize() {
+        synchronized (lock) {
+            if (file != null) size = file.length();
+        }
+    }
+
+    /** The pending MP3 file, or null when none is waiting. */
+    File currentFile() {
+        synchronized (lock) {
+            return file;
+        }
+    }
+
+    void setScreen(ShareSongScreen screen) {
+        this.screen = screen;
+    }
+
+    /** Makes a converted MP3 the pending share and tells the page, which then asks for the rights step. */
+    void useFile(File converted, String convertedName, Runnable onReady) {
+        synchronized (lock) {
+            file = converted;
+            name = convertedName;
+            size = converted.length();
+        }
+        if (onReady != null) onReady.run();
+    }
+
+    @JavascriptInterface
+    public String pending() {
+        synchronized (lock) {
+            if (file == null || !file.isFile()) return "";
+            try {
+                return new JSONObject().put("name", name).put("size", size).toString();
+            } catch (org.json.JSONException error) {
+                return "";
+            }
+        }
+    }
+
+    /** Base64 of up to 1 MB of the pending song starting at offset; "" at the end. */
+    @JavascriptInterface
+    public String chunk(double offset, int length) {
+        File source;
+        synchronized (lock) {
+            source = file;
+        }
+        if (source == null || !source.isFile() || offset < 0) return "";
+        int wanted = Math.max(0, Math.min(length, CHUNK_BYTES));
+        byte[] bytes = new byte[wanted];
+        try (RandomAccessFile reader = new RandomAccessFile(source, "r")) {
+            long position = (long) offset;
+            if (position >= reader.length()) return "";
+            reader.seek(position);
+            int read = reader.read(bytes, 0, wanted);
+            if (read <= 0) return "";
+            return Base64.encodeToString(bytes, 0, read, Base64.NO_WRAP);
+        } catch (java.io.IOException error) {
+            return "";
+        }
     }
 
     private static Uri streamExtra(Intent intent) {
@@ -121,49 +203,20 @@ final class SharedSongBridge {
             name = displayName;
             size = copied;
         }
+        final String shownName = displayName.isEmpty() ? "" : displayName;
+        activity.runOnUiThread(() -> { if (screen != null) screen.suggestTitle(shownName); });
         if (onReady != null) activity.runOnUiThread(onReady);
     }
 
+    /** Shows a short message and closes the upload screen, which was still preparing the song. */
     private void toast(String message) {
-        activity.runOnUiThread(() -> Toast.makeText(activity, message, Toast.LENGTH_LONG).show());
+        activity.runOnUiThread(() -> {
+            Toast.makeText(activity, message, Toast.LENGTH_LONG).show();
+            if (screen != null) screen.onShareCleared();
+        });
     }
 
-    /** Returns {"name":...,"size":...} for the pending song, or "" when none is waiting. */
-    @JavascriptInterface
-    public String pending() {
-        synchronized (lock) {
-            if (file == null || !file.isFile()) return "";
-            try {
-                return new JSONObject().put("name", name).put("size", size).toString();
-            } catch (org.json.JSONException error) {
-                return "";
-            }
-        }
-    }
-
-    /** Base64 of up to 1 MB of the pending song starting at offset; "" at the end. */
-    @JavascriptInterface
-    public String chunk(double offset, int length) {
-        File source;
-        synchronized (lock) {
-            source = file;
-        }
-        if (source == null || !source.isFile() || offset < 0) return "";
-        int wanted = Math.max(0, Math.min(length, CHUNK_BYTES));
-        byte[] bytes = new byte[wanted];
-        try (RandomAccessFile reader = new RandomAccessFile(source, "r")) {
-            long position = (long) offset;
-            if (position >= reader.length()) return "";
-            reader.seek(position);
-            int read = reader.read(bytes, 0, wanted);
-            if (read <= 0) return "";
-            return Base64.encodeToString(bytes, 0, read, Base64.NO_WRAP);
-        } catch (java.io.IOException error) {
-            return "";
-        }
-    }
-
-    /** Asks the listener to confirm the rights before the page uploads the pending song. */
+    /** The page asks for the rights step: the upload screen shows it. */
     @JavascriptInterface
     public void confirm() {
         final String songName;
@@ -171,19 +224,23 @@ final class SharedSongBridge {
             if (file == null) return;
             songName = name;
         }
+        activity.runOnUiThread(() -> { if (screen != null) screen.showUpload(ShareSongScreen.STAGE_CONFIRM, songName, ""); });
+    }
+
+    /** The page reports its progress: "uploading", "added" or "failed" with a message. */
+    @JavascriptInterface
+    public void report(String stageName, String message) {
+        final String text = message == null ? "" : message;
+        final String next = stageName == null ? "" : stageName;
         activity.runOnUiThread(() -> {
-            if (activity.isFinishing()) return;
-            new AlertDialog.Builder(activity)
-                    .setTitle("Upload to RIVUNE?")
-                    .setMessage("\u201C" + songName + "\u201D will join the public library. "
-                            + "Only upload music you have the right to share.")
-                    .setPositiveButton("Upload", (dialog, which) -> {
-                        WebView view = webView;
-                        if (view != null) view.evaluateJavascript("window.RivuneUploads&&RivuneUploads.uploadShared()", null);
-                    })
-                    .setNegativeButton("Cancel", (dialog, which) -> clear())
-                    .setOnCancelListener(dialog -> clear())
-                    .show();
+            if (screen == null) return;
+            String songName;
+            synchronized (lock) {
+                songName = name;
+            }
+            if ("uploading".equals(next)) screen.showUpload(ShareSongScreen.STAGE_UPLOADING, songName, "");
+            else if ("added".equals(next)) screen.showUpload(ShareSongScreen.STAGE_ADDED, songName, text);
+            else if ("failed".equals(next)) screen.showUpload(ShareSongScreen.STAGE_FAILED, songName, text);
         });
     }
 
@@ -196,5 +253,16 @@ final class SharedSongBridge {
             name = "";
             size = 0;
         }
+        activity.runOnUiThread(() -> { if (screen != null) screen.onShareCleared(); });
+    }
+
+    /** The upload screen's Upload button: the page uploads the pending song with its own session. */
+    void uploadNow() {
+        WebView view = webView;
+        if (view == null) {
+            if (screen != null) screen.showUpload(ShareSongScreen.STAGE_FAILED, "", "Open RIVUNE and share the song again.");
+            return;
+        }
+        view.evaluateJavascript("window.RivuneUploads&&RivuneUploads.uploadShared()", null);
     }
 }

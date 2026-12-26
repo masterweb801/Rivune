@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#FF11111B"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            android:text="Upload song"
+            android:textColor="#FFFFFFFF"
+            android:textSize="22sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/share_card"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <FrameLayout
+                android:layout_width="160dp"
+                android:layout_height="160dp"
+                android:layout_gravity="center_horizontal"
+                android:background="@drawable/share_cover_bg"
+                android:clipToOutline="true">
+
+                <ImageView
+                    android:id="@+id/share_cover"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:contentDescription="Cover art"
+                    android:scaleType="centerCrop"
+                    android:visibility="gone" />
+
+                <TextView
+                    android:id="@+id/share_cover_placeholder"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:text="\u266A"
+                    android:textColor="#FF8A8AA0"
+                    android:textSize="48sp" />
+            </FrameLayout>
+
+            <TextView
+                android:id="@+id/share_file"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:ellipsize="end"
+                android:maxLines="2"
+                android:textColor="#FFC8C8D4"
+                android:textSize="14sp" />
+
+            <EditText
+                android:id="@+id/share_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:hint="Title"
+                android:inputType="textCapWords"
+                android:maxLength="200"
+                android:textColor="#FFFFFFFF"
+                android:textColorHint="#FF8A8AA0"
+                android:background="@drawable/share_field"
+                android:padding="14dp" />
+
+            <EditText
+                android:id="@+id/share_artist"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:hint="Artist"
+                android:inputType="textCapWords"
+                android:maxLength="200"
+                android:textColor="#FFFFFFFF"
+                android:textColorHint="#FF8A8AA0"
+                android:background="@drawable/share_field"
+                android:padding="14dp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:background="@drawable/share_card"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:id="@+id/share_stage_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textColor="#FFFFFFFF"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/share_status"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:textColor="#FFC8C8D4"
+                android:textSize="14sp" />
+
+            <ProgressBar
+                android:id="@+id/share_progress"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:max="100"
+                android:minHeight="8dp"
+                android:maxHeight="8dp"
+                android:progressDrawable="@drawable/share_progress"
+                android:visibility="gone" />
+
+            <CheckBox
+                android:id="@+id/share_rights"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="I have the right to share this song"
+                android:textColor="#FFFFFFFF"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/share_primary"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:background="@drawable/share_button_bg"
+            android:textColor="#FFFFFFFF"
+            android:text="Convert and upload" />
+
+        <Button
+            android:id="@+id/share_cancel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/share_button_danger"
+            android:text="Cancel"
+            android:textColor="#FFFFFFFF" />
+    </LinearLayout>
+</ScrollView>

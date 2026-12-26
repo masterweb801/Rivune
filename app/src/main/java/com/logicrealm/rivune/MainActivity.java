@@ -85,6 +85,7 @@ public class MainActivity extends ComponentActivity {
     private static final Pattern AUTH_CODE = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern AUTH_PROFILE = Pattern.compile("[A-Za-z0-9_-]{0,2000}");
     private static final int REQUEST_FILE_CHOOSER = 4101;
+    private static final int REQUEST_SONG_PICK = 4102;
     private String pendingStartUrl;
     private ValueCallback<Uri[]> fileChooserCallback;
     private static final String LATEST_RELEASE_API =
@@ -113,6 +114,12 @@ public class MainActivity extends ComponentActivity {
     private WebView webView;
     private NativePlaybackBridge playbackBridge;
     private SharedSongBridge sharedSongs;
+    private ShareSongScreen shareScreen;
+    static final String ACTION_VOICE_SEARCH = "com.logicrealm.rivune.action.VOICE_SEARCH";
+    static final String EXTRA_QUERY = "query";
+    static final String ACTION_MEDIA_PLAY_FROM_SEARCH = "android.media.action.MEDIA_PLAY_FROM_SEARCH";
+    private String pendingVoiceQuery;
+    private boolean pageLoaded;
     private View splashView;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private boolean updateCheckRunning;
@@ -155,7 +162,10 @@ public class MainActivity extends ComponentActivity {
         scheduleVersionChecks();
         refreshRemoteConfig();
         sharedSongs = new SharedSongBridge(this);
+        shareScreen = new ShareSongScreen(this, sharedSongs);
+        sharedSongs.setScreen(shareScreen);
         handleAuthIntent(getIntent());
+        handleVoiceSearch(getIntent());
         if (!showSavedMandatoryUpdate()) openRivune();
     }
 
@@ -893,14 +903,17 @@ public class MainActivity extends ComponentActivity {
                 @Override
                 public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
                         FileChooserParams params) {
-                    if (fileChooserCallback != null) fileChooserCallback.onReceiveValue(null);
-                    fileChooserCallback = callback;
+                    // The Choose button opens the phone's file manager for any audio format.
+                    // If that cannot open, return false so the WebView runs the website's own
+                    // chooser, which accepts MP3 only. The callback is answered only on success.
                     try {
-                        startActivityForResult(params.createIntent(), REQUEST_FILE_CHOOSER);
+                        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                                .addCategory(Intent.CATEGORY_OPENABLE)
+                                .setType("audio/*"), REQUEST_SONG_PICK);
                     } catch (ActivityNotFoundException | SecurityException error) {
-                        fileChooserCallback = null;
                         return false;
                     }
+                    callback.onReceiveValue(null);
                     return true;
                 }
             });
@@ -923,6 +936,8 @@ public class MainActivity extends ComponentActivity {
                 @Override
                 public void onPageFinished(WebView view, String url) {
                     if (playbackBridge != null) playbackBridge.onPageFinished(url);
+                    pageLoaded = true;
+                    runPendingVoiceSearch();
                     if (isTrustedUrl(url)) {
                         splashPageLoaded = true;
                         NotificationSetup.onAppReady(MainActivity.this);
@@ -1157,6 +1172,10 @@ public class MainActivity extends ComponentActivity {
      * native app may exit only when the actual Home URL is active.
      */
     private void handleSystemBack() {
+        if (shareScreen != null && shareScreen.isOpen()) {
+            shareScreen.close();
+            return;
+        }
         // Splash, offline, startup-error, and update-gate screens are not Home.
         // Never finish the Activity from these states.
         if (webView == null || !TrackMedia.isTrustedPage(webView.getUrl())) {
@@ -1283,10 +1302,16 @@ public class MainActivity extends ComponentActivity {
         super.onNewIntent(intent);
         setIntent(intent);
         handleAuthIntent(intent);
+        handleVoiceSearch(intent);
     }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQUEST_SONG_PICK) {
+            Uri picked = resultCode == RESULT_OK && data != null ? data.getData() : null;
+            if (picked != null) openPickedSong(picked);
+            return;
+        }
         if (requestCode == REQUEST_FILE_CHOOSER) {
             if (fileChooserCallback != null) {
                 fileChooserCallback.onReceiveValue(
@@ -1392,13 +1417,52 @@ public class MainActivity extends ComponentActivity {
     }
 
     /** A shared MP3 is cached. If the page is already open, tell it to pick the song up now. */
-    private void notifySharedSong() {
+    void notifySharedSong() {
         if (webView != null) {
             webView.evaluateJavascript("window.dispatchEvent(new Event('rivune:shared-song'))", null);
         }
     }
 
+    /** A song chosen with the Choose button: MP3s go straight to the upload card, others are converted first. */
+    private void openPickedSong(Uri uri) {
+        String type = getContentResolver().getType(uri);
+        String name = "";
+        try (android.database.Cursor cursor = getContentResolver().query(uri,
+                new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0)) name = cursor.getString(0);
+        } catch (RuntimeException ignored) {
+            // The name is only used to recognise MP3 files.
+        }
+        boolean isMp3 = "audio/mpeg".equals(type) || "audio/mp3".equals(type)
+                || name.toLowerCase(java.util.Locale.ROOT).endsWith(".mp3");
+        Intent send = new Intent(Intent.ACTION_SEND)
+                .setType(isMp3 ? "audio/mpeg" : (type == null ? "audio/*" : type))
+                .putExtra(Intent.EXTRA_STREAM, uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        if (sharedSongs != null) sharedSongs.accept(send, this::notifySharedSong);
+    }
+
     /** rivune://auth?code=...: trade the one-time code for a session inside this WebView. */
+    /** A system assistant asked for a song: remember the query and play it once the page is ready. */
+    private void handleVoiceSearch(Intent intent) {
+        if (intent == null) return;
+        String action = intent.getAction();
+        if (!ACTION_VOICE_SEARCH.equals(action) && !ACTION_MEDIA_PLAY_FROM_SEARCH.equals(action)) return;
+        String query = intent.getStringExtra(EXTRA_QUERY);
+        if (query == null || query.trim().isEmpty()) query = intent.getStringExtra("android.intent.extra.title");
+        if (query == null || query.trim().isEmpty()) return;
+        pendingVoiceQuery = query.trim();
+        runPendingVoiceSearch();
+    }
+
+    private void runPendingVoiceSearch() {
+        if (pendingVoiceQuery == null || !pageLoaded || webView == null) return;
+        String query = pendingVoiceQuery;
+        pendingVoiceQuery = null;
+        webView.evaluateJavascript("window.RivuneApp&&RivuneApp.playFromSearch&&RivuneApp.playFromSearch("
+                + org.json.JSONObject.quote(query) + ")", null);
+    }
+
     private void handleAuthIntent(Intent intent) {
         if (intent == null) return;
         if (handleWidgetIntent(intent)) return;
