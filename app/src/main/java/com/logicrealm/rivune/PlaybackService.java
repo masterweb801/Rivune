@@ -183,7 +183,10 @@ public final class PlaybackService extends MediaLibraryService {
         ResolvingDataSource.Factory cookieFactory = new ResolvingDataSource.Factory(
                 checkedFactory,
                 (DataSpec dataSpec) -> {
-                    String cookie = webCookie;
+                    // Read the browser's cookie for each request, so the stream gets the same
+                    // session as the page. The cached copy is only a fallback.
+                    String cookie = android.webkit.CookieManager.getInstance().getCookie(TrackMedia.BASE_URL);
+                    if (cookie == null || cookie.trim().isEmpty()) cookie = webCookie;
                     String host = dataSpec.uri.getHost();
                     if (cookie == null || cookie.trim().isEmpty()
                             || !TrackMedia.TRUSTED_HOST.equalsIgnoreCase(host)) {
