@@ -245,6 +245,8 @@ public final class PlaybackService extends MediaLibraryService {
      * ordinary session commands. They are delivered in order with the bridge's
      * other player commands, so "set queue, then start shuffle" cannot race.
      */
+    private static final String GOOGLE_ASSISTANT_PACKAGE = "com.google.android.googlequicksearchbox";
+
     private final class BridgeSessionCallback implements MediaLibrarySession.Callback {
         private static final String ROOT_ID = "rivune-root";
 
@@ -293,8 +295,12 @@ public final class PlaybackService extends MediaLibraryService {
             Log.i("RivuneVoice", "connect package=" + controller.getPackageName() + " trusted=" + controller.isTrusted()
                     + " player=" + System.identityHashCode(player));
             // The service is exported for the system media UI; refuse other third-party apps.
+            // The Google app runs Gemini and "Ok Google" voice commands. It is preinstalled and
+            // signed by Google, so the package name is enough to recognise it here.
+            boolean googleAssistant = GOOGLE_ASSISTANT_PACKAGE.equals(controller.getPackageName());
             if (!getPackageName().equals(controller.getPackageName())
                     && !controller.isTrusted()
+                    && !googleAssistant
                     && !session.isMediaNotificationController(controller)) {
                 return MediaSession.ConnectionResult.reject();
             }
