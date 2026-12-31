@@ -871,8 +871,8 @@ public class MainActivity extends ComponentActivity {
                 }
 
                 @Override
-                public void onShareRequested(String title, String text, String url) {
-                    shareLink(title, text, url);
+                public void onShareRequested(String title, String text, String url, String kind) {
+                    shareLink(title, text, url, kind);
                 }
 
                 @Override
@@ -1345,18 +1345,28 @@ public class MainActivity extends ComponentActivity {
     }
 
     /** Opens Android's share sheet (WhatsApp, Telegram, ...) for a RIVUNE link the page asked to share. */
-    private void shareLink(String title, String text, String url) {
-        if (!isTrustedUrl(url)) return;
+    private void shareLink(String title, String text, String url, String kind) {
+        // App shares use the app's own fixed download link (checked by the bridge); songs and playlists need a RIVUNE link.
+        boolean appShare = "app".equals(kind);
+        if (!appShare && !isTrustedUrl(url)) return;
         String body = (text == null || text.isEmpty()) ? url : text + "\n" + url;
         Intent send = new Intent(Intent.ACTION_SEND);
         send.setType("text/plain");
         send.putExtra(Intent.EXTRA_TEXT, body);
         if (title != null && !title.isEmpty()) send.putExtra(Intent.EXTRA_SUBJECT, title);
         try {
-            startActivity(Intent.createChooser(send, "Share playlist"));
+            startActivity(Intent.createChooser(send, shareSheetLabel(kind)));
         } catch (ActivityNotFoundException | SecurityException error) {
             Toast.makeText(this, "No app available to share with.", Toast.LENGTH_LONG).show();
         }
+    }
+
+    /** The title shown on Android's share sheet for a share kind (song, playlist or app). */
+    private static String shareSheetLabel(String kind) {
+        if ("song".equals(kind)) return "Share song";
+        if ("playlist".equals(kind)) return "Share playlist";
+        if ("app".equals(kind)) return "Share app";
+        return "Share";
     }
 
     /** Widget play button with nothing queued: open RIVUNE and start a random shuffle. */

@@ -47,6 +47,8 @@ import java.util.concurrent.Executor;
  */
 final class NativePlaybackBridge {
     private static final String TAG = "RivunePlayback";
+    /** The app's own download link. The app shares this itself; the page never chooses it. */
+    static final String APP_DOWNLOAD_URL = "https://github.com/masterweb801/Rivune/releases/latest";
     private static final String PLAYBACK_PREFS = "rivune_playback_resume";
     private static final String PREF_LAST_TRACK = "last_track_json";
     private static final String PREF_LAST_POSITION = "last_position_ms";
@@ -260,8 +262,8 @@ final class NativePlaybackBridge {
         /** The page asked to log in with a provider; sign-in runs in the system browser. */
         void onExternalAuthRequested(String provider);
 
-        /** The page asked to share a link through Android's own share sheet. */
-        void onShareRequested(String title, String text, String url);
+        /** The page asked to share a link through Android's own share sheet. kind: song, playlist or app. */
+        void onShareRequested(String title, String text, String url, String kind);
 
         /** The page asked for the native Google account sheet. */
         void onNativeGoogleSignInRequested();
@@ -564,12 +566,16 @@ final class NativePlaybackBridge {
                     if (host != null) host.onNativeGoogleSignOutRequested();
                     break;
                 case "share": {
+                    String kind = payload.optString("kind", "");
                     String url = payload.optString("url", "");
-                    if (host != null && TrackMedia.isTrustedPage(url)) {
+                    boolean appShare = "app".equals(kind);
+                    if (appShare) url = APP_DOWNLOAD_URL;
+                    if (host != null && (appShare || TrackMedia.isTrustedPage(url))) {
                         host.onShareRequested(
                                 truncate(payload.optString("title", ""), 120),
                                 truncate(payload.optString("text", ""), 300),
-                                url);
+                                url,
+                                kind);
                     }
                     break;
                 }
